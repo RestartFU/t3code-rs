@@ -3,31 +3,32 @@ use gpui::{
 };
 
 use crate::assets::Icon;
-use crate::model::{SidebarModel, SidebarRow, SidebarSection, StatusKind};
+use crate::model::{SidebarModel, SidebarRow, SidebarSection, ThreadStatusIcon, ThreadStatusTone};
 use crate::theme::{Theme, CARD_HEIGHT, HEADER_HEIGHT, SLIM_HEIGHT};
 use crate::workspace::Workspace;
 
-pub fn status_color(theme: &Theme, kind: StatusKind) -> Hsla {
-    match kind {
-        StatusKind::Approval => theme.status.approval,
-        StatusKind::Input => theme.status.input,
-        StatusKind::Request => theme.status.input,
-        StatusKind::Working | StatusKind::Connecting => theme.status.working,
-        StatusKind::Waiting => theme.sidebar_muted,
-        StatusKind::Failed | StatusKind::Limited => theme.status.failed,
-        StatusKind::PlanReady => theme.status.plan,
-        StatusKind::Done => theme.status.done,
+pub fn tone_color(theme: &Theme, tone: ThreadStatusTone) -> Hsla {
+    match tone {
+        ThreadStatusTone::Info => theme.status.working,
+        ThreadStatusTone::Muted => theme.sidebar_muted,
+        ThreadStatusTone::Warning => theme.status.approval,
+        ThreadStatusTone::Indigo => theme.status.input,
+        ThreadStatusTone::Guest => theme.status.plan,
+        ThreadStatusTone::Error => theme.status.failed,
+        ThreadStatusTone::Success => theme.status.done,
     }
 }
 
-fn status_icon(kind: StatusKind) -> Icon {
-    match kind {
-        StatusKind::Approval => Icon::Shield,
-        StatusKind::Input | StatusKind::Request => Icon::CircleDot,
-        StatusKind::Working | StatusKind::Connecting | StatusKind::Waiting => Icon::Loader,
-        StatusKind::Failed | StatusKind::Limited => Icon::CircleX,
-        StatusKind::PlanReady => Icon::ListTodo,
-        StatusKind::Done => Icon::CircleCheck,
+fn status_icon(icon: ThreadStatusIcon) -> Icon {
+    match icon {
+        ThreadStatusIcon::Working => Icon::CircleDashed,
+        ThreadStatusIcon::Waiting => Icon::CircleDotDashed,
+        ThreadStatusIcon::Approval => Icon::ShieldQuestion,
+        ThreadStatusIcon::Input => Icon::MessageCircleQuestion,
+        ThreadStatusIcon::Request => Icon::UserRound,
+        ThreadStatusIcon::Failed => Icon::CircleAlert,
+        ThreadStatusIcon::Woke => Icon::AlarmClock,
+        ThreadStatusIcon::Done => Icon::CircleCheck,
     }
 }
 
@@ -125,7 +126,7 @@ fn fixed_group(theme: &Theme) -> Div {
 fn time_or_status(row: &SidebarRow, theme: &Theme) -> AnyElement {
     match &row.status {
         Some(status) => {
-            let color = status_color(theme, status.kind);
+            let color = tone_color(theme, status.tone);
             div()
                 .flex()
                 .flex_none()
@@ -134,7 +135,7 @@ fn time_or_status(row: &SidebarRow, theme: &Theme) -> AnyElement {
                 .text_size(px(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color)
-                .child(status_icon(status.kind).render(px(14.)).text_color(color))
+                .child(status_icon(status.icon).render(px(14.)).text_color(color))
                 .child(status.label.clone())
                 .into_any_element()
         }

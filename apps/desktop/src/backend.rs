@@ -20,6 +20,7 @@ pub enum Target {
 
 #[derive(Debug)]
 pub enum Update {
+    Environment { id: String, label: String },
     Connecting { attempt: u32 },
     Connected,
     Waiting { attempt: u32, error: String },
@@ -131,6 +132,10 @@ pub fn spawn(target: Target) -> mpsc::UnboundedReceiver<Update> {
                         return;
                     }
                 };
+                let _ = updates.send(Update::Environment {
+                    id: environment.environment_id.clone(),
+                    label: environment.label.clone(),
+                });
                 let supervisor = Supervisor::start(environment);
                 tokio::spawn(forward_status(supervisor.status.clone(), updates.clone()));
                 follow_shell(&supervisor, &updates).await;

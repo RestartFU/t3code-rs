@@ -1,8 +1,10 @@
 use gpui::{div, prelude::*, Context, SharedString, Window};
+use t3_shell_model::store::ShellStore;
 
 use crate::backend::Update;
 use crate::chat;
 use crate::model::{ConnectionState, SectionKind, SidebarModel, ThreadView};
+use crate::projection::{self, Shelves};
 use crate::sidebar;
 use crate::theme::{Theme, SIDEBAR_WIDTH, UI_FONT};
 
@@ -12,8 +14,18 @@ pub struct Workspace {
     pub thread: Option<ThreadView>,
     pub connection: ConnectionState,
     pub sidebar_width: gpui::Pixels,
-    pub shell_items: Vec<serde_json::Value>,
     pub error: Option<SharedString>,
+    pub store: ShellStore,
+    pub environment: Option<(String, String)>,
+    pub shelves: Shelves,
+    pub clock: fn() -> i64,
+}
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 impl Workspace {
@@ -24,15 +36,47 @@ impl Workspace {
             thread: None,
             connection: ConnectionState::Disconnected,
             sidebar_width: SIDEBAR_WIDTH,
-            shell_items: Vec::new(),
             error: None,
+            store: ShellStore::new(),
+            environment: None,
+            shelves: Shelves::default(),
+            clock: now_ms,
         }
+    }
+
+    pub fn refresh(&mut self) {
+        let Some((id, label)) = &self.environment else {
+            return;
+        };
+        self.sidebar = projection::sidebar(
+            &projection::Environment {
+                id,
+                label,
+                store: &self.store,
+            },
+            &self.shelves,
+            self.active.as_deref(),
+            (self.clock)(),
+        );
+        self.thread = self.active.as_ref().and_then(|key| {
+            self.sidebar
+                .sections
+                .iter()
+                .flat_map(|section| section.rows.iter())
+                .find(|row| &row.key == key)
+                .map(|row| ThreadView {
+                    project_name: row.project_name.clone(),
+                    title: row.title.clone(),
+                    branch: row.branch.clone(),
+                    ..Default::default()
+                })
+        });
     }
 
     pub fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
         match update {
             Update::Connecting { attempt } => {
-                self.connection = if attempt == 0 && self.shell_items.is_empty() {
+                self.connection = if attempt == 0 && self.store.snapshot().is_none() {
                     ConnectionState::Connecting
                 } else {
                     ConnectionState::Reconnecting { attempt }
@@ -50,22 +94,36 @@ impl Workspace {
                 self.connection = ConnectionState::Disconnected;
                 self.error = Some(error.into());
             }
-            Update::ShellReset => self.shell_items.clear(),
-            Update::Shell(items) => self.shell_items.extend(items),
+            Update::Environment { id, label } => {
+                self.environment = Some((id, label));
+                self.refresh();
+            }
+            Update::ShellReset => self.store.begin_subscription(None),
+            Update::Shell(items) => {
+                if let Err(error) = self.store.apply_items(&items) {
+                    self.error = Some(format!("{error:?}").into());
+                }
+                self.refresh();
+            }
         }
         cx.notify();
     }
 
     pub fn select(&mut self, key: SharedString, cx: &mut Context<Self>) {
         self.active = Some(key);
+        self.refresh();
         cx.notify();
     }
 
     pub fn toggle_section(&mut self, kind: SectionKind, cx: &mut Context<Self>) {
-        if let Some(section) = self.sidebar.sections.iter_mut().find(|s| s.kind == kind) {
-            section.expanded = !section.expanded;
-            cx.notify();
+        self.shelves.toggle(kind);
+        if self.environment.is_none() {
+            if let Some(section) = self.sidebar.sections.iter_mut().find(|s| s.kind == kind) {
+                section.expanded = !section.expanded;
+            }
         }
+        self.refresh();
+        cx.notify();
     }
 }
 

@@ -1,22 +1,10 @@
 use gpui::SharedString;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum StatusKind {
-    Approval,
-    Input,
-    Request,
-    Connecting,
-    Working,
-    Waiting,
-    Failed,
-    Limited,
-    PlanReady,
-    Done,
-}
+pub use t3_shell_model::thread_status::{ThreadStatusIcon, ThreadStatusTone};
 
 #[derive(Clone, Debug)]
 pub struct StatusPill {
-    pub kind: StatusKind,
+    pub icon: ThreadStatusIcon,
+    pub tone: ThreadStatusTone,
     pub label: SharedString,
 }
 

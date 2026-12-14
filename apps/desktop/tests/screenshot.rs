@@ -1,114 +1,203 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{px, size, AppContext, HeadlessAppContext, SharedString};
+use gpui::{px, size, AppContext, HeadlessAppContext};
+use serde_json::{json, Value};
 
 use t3_desktop::assets::{load_fonts, Assets};
-use t3_desktop::model::{
-    ConnectionState, SectionKind, SidebarModel, SidebarRow, SidebarSection, StatusKind, StatusPill,
-    ThreadView, TimelineEntry,
-};
+use t3_desktop::model::{ConnectionState, SectionKind, SidebarModel, TimelineEntry};
 use t3_desktop::theme::Theme;
 use t3_desktop::workspace::Workspace;
 
-fn row(key: &str, title: &str, project: &str, time: &str) -> SidebarRow {
-    SidebarRow {
-        key: key.to_owned().into(),
-        title: title.to_owned().into(),
-        project_name: project.to_owned().into(),
-        environment: Some("This Mac".into()),
-        branch: None,
-        time: time.to_owned().into(),
-        status: None,
-        pinned: false,
-        recedes: false,
-        pull_request: None,
-        issues: 0,
-        subagents: 0,
-        terminals: 0,
-    }
+const NOW: i64 = 1_797_249_600_000;
+const MINUTE: i64 = 60_000;
+
+fn now() -> i64 {
+    NOW
 }
 
-fn status(kind: StatusKind, label: &str) -> Option<StatusPill> {
-    Some(StatusPill {
-        kind,
-        label: label.to_owned().into(),
+fn iso(ms: i64) -> String {
+    t3_auth::iso::format_millis(ms)
+}
+
+fn thread(id: &str, title: &str, project: &str, updated: i64, extra: Value) -> Value {
+    let mut thread = json!({
+        "id": id,
+        "projectId": project,
+        "title": title,
+        "providerInstanceId": "codex",
+        "modelSelection": { "instanceId": "codex", "model": "gpt-5.4" },
+        "runtimeMode": "full-access",
+        "interactionMode": "default",
+        "branch": "main",
+        "worktreePath": null,
+        "activeProviderThreadId": null,
+        "lineage": { "rootThreadId": id, "parentThreadId": null, "relationshipToParent": null },
+        "forkedFrom": null,
+        "createdBy": "user",
+        "creationSource": "web",
+        "latestRunId": null,
+        "activeRunId": null,
+        "status": "idle",
+        "pendingRuntimeRequest": null,
+        "latestVisibleMessage": null,
+        "latestUserMessageAt": iso(updated),
+        "hasActionableProposedPlan": false,
+        "itemCount": 4,
+        "visibleItemCount": 4,
+        "createdAt": iso(updated - 60 * MINUTE),
+        "updatedAt": iso(updated),
+        "archivedAt": null,
+        "settledOverride": null,
+        "settledAt": null,
+        "lastVisitedAt": iso(updated),
+        "deletedAt": null,
+    });
+    for (key, value) in extra.as_object().unwrap() {
+        thread[key] = value.clone();
+    }
+    thread
+}
+
+fn project(id: &str, title: &str) -> Value {
+    json!({
+        "id": id,
+        "title": title,
+        "workspaceRoot": format!("/home/dev/{title}"),
+        "defaultModelSelection": null,
+        "scripts": [],
+        "createdAt": iso(NOW - 10_000 * MINUTE),
+        "updatedAt": iso(NOW - 10_000 * MINUTE),
     })
 }
 
-fn fixture() -> (SidebarModel, ThreadView) {
-    let sidebar = SidebarModel {
-        sections: vec![
-            SidebarSection {
-                kind: SectionKind::Pinned,
-                rows: vec![SidebarRow {
-                    pinned: true,
-                    pull_request: Some(412),
-                    ..row("pinned-1", "Release checklist for 0.2", "t3code-rs", "2h")
+fn shell() -> Vec<Value> {
+    let threads = vec![
+        thread(
+            "t-pin",
+            "Release checklist for 0.2",
+            "p-rs",
+            NOW - 120 * MINUTE,
+            json!({
+                "pinnedAt": iso(NOW - 600 * MINUTE),
+                "pinOrderKey": "a0",
+                "pullRequests": [{
+                    "url": "https://github.com/example/t3code-rs/pull/412",
+                    "number": 412,
+                    "state": "open",
+                    "title": "Release 0.2",
                 }],
-                total: 1,
-                expanded: true,
+            }),
+        ),
+        thread(
+            "t-approval",
+            "Serve the reconnect handshake in Rust",
+            "p-rs",
+            NOW - 2 * MINUTE,
+            json!({
+                "status": "running",
+                "latestRunId": "r-1",
+                "activeRunId": "r-1",
+                "latestRunStartedAt": iso(NOW - 4 * MINUTE),
+                "pendingRuntimeRequest": {
+                    "id": "req-1",
+                    "kind": "command_approval",
+                    "createdAt": iso(NOW - 2 * MINUTE),
+                },
+            }),
+        ),
+        thread(
+            "t-done",
+            "Port the sidebar thread list",
+            "p-rs",
+            NOW - MINUTE,
+            json!({
+                "status": "completed",
+                "latestRunId": "r-2",
+                "latestRunStartedAt": iso(NOW - 30 * MINUTE),
+                "latestRunCompletedAt": iso(NOW - MINUTE),
+                "lastVisitedAt": iso(NOW - 40 * MINUTE),
+                "runningSubagentCount": 2,
+            }),
+        ),
+        thread(
+            "t-read",
+            "Investigate slow git status on large repos",
+            "p-up",
+            NOW - 5 * MINUTE,
+            json!({
+                "status": "completed",
+                "latestRunId": "r-3",
+                "latestRunCompletedAt": iso(NOW - 5 * MINUTE),
+                "lastVisitedAt": iso(NOW),
+                "issues": [{ "url": "https://github.com/example/upstream/issues/7", "number": 7 }],
+            }),
+        ),
+        thread(
+            "t-working",
+            "Headless screenshot harness",
+            "p-rs",
+            NOW - 3 * MINUTE,
+            json!({
+                "status": "running",
+                "latestRunId": "r-4",
+                "activeRunId": "r-4",
+                "latestRunStartedAt": iso(NOW - 3 * MINUTE),
+            }),
+        ),
+        thread(
+            "t-settled-1",
+            "Fix DPoP replay markers",
+            "p-rs",
+            NOW - 1500 * MINUTE,
+            json!({ "settledOverride": "settled", "settledAt": iso(NOW - 1440 * MINUTE) }),
+        ),
+        thread(
+            "t-settled-2",
+            "Measure reconnect timings",
+            "p-rs",
+            NOW - 4400 * MINUTE,
+            json!({ "settledOverride": "settled", "settledAt": iso(NOW - 4320 * MINUTE) }),
+        ),
+    ];
+    vec![
+        json!({
+            "kind": "snapshot",
+            "snapshot": {
+                "schemaVersion": 1,
+                "snapshotSequence": 10,
+                "projects": [project("p-rs", "t3code-rs"), project("p-up", "upstream")],
+                "threads": threads,
+                "archivedThreads": [],
             },
-            SidebarSection {
-                kind: SectionKind::Active,
-                rows: vec![
-                    SidebarRow {
-                        status: status(StatusKind::Approval, "Pending Approval"),
-                        terminals: 1,
-                        ..row(
-                            "a-1",
-                            "Serve the reconnect handshake in Rust",
-                            "t3code-rs",
-                            "",
-                        )
-                    },
-                    SidebarRow {
-                        status: status(StatusKind::Done, "Done"),
-                        subagents: 2,
-                        ..row("a-2", "Port the sidebar thread list", "t3code-rs", "")
-                    },
-                    SidebarRow {
-                        recedes: true,
-                        issues: 1,
-                        ..row(
-                            "a-3",
-                            "Investigate slow git status on large repos",
-                            "upstream",
-                            "5m",
-                        )
-                    },
-                ],
-                total: 3,
-                expanded: true,
-            },
-            SidebarSection {
-                kind: SectionKind::Working,
-                rows: vec![SidebarRow {
-                    status: status(StatusKind::Working, "Working"),
-                    recedes: true,
-                    ..row("w-1", "Headless screenshot harness", "t3code-rs", "")
-                }],
-                total: 1,
-                expanded: true,
-            },
-            SidebarSection {
-                kind: SectionKind::Settled,
-                rows: vec![
-                    row("s-1", "Fix DPoP replay markers", "t3code-rs", "1d"),
-                    row("s-2", "Measure reconnect timings", "t3code-rs", "3d"),
-                ],
-                total: 24,
-                expanded: true,
-            },
-        ],
-    };
-    let thread = ThreadView {
-        project_name: "t3code-rs".into(),
-        title: "Serve the reconnect handshake in Rust".into(),
-        model_label: "Opus 5.5".into(),
-        runtime_mode: "Full access".into(),
-        branch: Some("main".into()),
-        entries: vec![
+        }),
+        json!({ "kind": "synchronized", "throughSequence": 10 }),
+    ]
+}
+
+fn workspace() -> Workspace {
+    let mut workspace = Workspace::new(SidebarModel::default());
+    workspace.clock = now;
+    workspace.connection = ConnectionState::Connected;
+    workspace.environment = Some(("env-local".into(), "This Mac".into()));
+    workspace.store.begin_subscription(None);
+    workspace.store.apply_items(&shell()).unwrap();
+    workspace.shelves.toggle(SectionKind::Working);
+    workspace.shelves.toggle(SectionKind::Settled);
+    workspace.refresh();
+    let active = workspace
+        .sidebar
+        .sections
+        .iter()
+        .flat_map(|section| section.rows.iter())
+        .find(|row| row.title.as_ref() == "Serve the reconnect handshake in Rust")
+        .map(|row| row.key.clone());
+    workspace.active = active;
+    workspace.refresh();
+    if let Some(thread) = workspace.thread.as_mut() {
+        thread.model_label = "GPT-5.4".into();
+        thread.runtime_mode = "Full access".into();
+        thread.entries = vec![
             TimelineEntry::User {
                 text: "Answer the websocket ticket and upgrade from Rust while Node is busy.".into(),
                 time: "10:42".into(),
@@ -121,13 +210,59 @@ fn fixture() -> (SidebarModel, ThreadView) {
                 detail: Some("cargo test --workspace".into()),
             },
             TimelineEntry::Assistant {
-                text: SharedString::from(
-                    "The daemon now issues tickets and accepts the socket itself. During a 15 s stall, the reconnect finished in 511 ms.",
-                ),
+                text: "The daemon now issues tickets and accepts the socket itself. During a 15 s stall, the reconnect finished in 511 ms.".into(),
             },
-        ],
-    };
-    (sidebar, thread)
+        ];
+    }
+    workspace
+}
+
+#[test]
+fn shell_items_become_sidebar_sections() {
+    let workspace = workspace();
+    let sections: Vec<(SectionKind, Vec<String>)> = workspace
+        .sidebar
+        .sections
+        .iter()
+        .map(|section| {
+            (
+                section.kind,
+                section
+                    .rows
+                    .iter()
+                    .map(|row| row.title.to_string())
+                    .collect(),
+            )
+        })
+        .collect();
+    println!("{sections:#?}");
+    assert_eq!(sections[0].0, SectionKind::Pinned);
+    assert_eq!(sections[0].1, ["Release checklist for 0.2"]);
+    assert_eq!(sections[1].0, SectionKind::Active);
+    assert!(sections[1]
+        .1
+        .contains(&"Serve the reconnect handshake in Rust".to_owned()));
+    assert!(sections
+        .iter()
+        .any(|(kind, rows)| *kind == SectionKind::Working
+            && rows == &["Headless screenshot harness"]));
+    let settled = sections
+        .iter()
+        .find(|(kind, _)| *kind == SectionKind::Settled)
+        .unwrap();
+    assert_eq!(
+        settled.1,
+        ["Fix DPoP replay markers", "Measure reconnect timings"]
+    );
+    let approval = workspace
+        .sidebar
+        .sections
+        .iter()
+        .flat_map(|section| section.rows.iter())
+        .find(|row| row.title.as_ref() == "Serve the reconnect handshake in Rust")
+        .unwrap();
+    assert_eq!(approval.status.as_ref().unwrap().label.as_ref(), "Approval");
+    assert!(workspace.thread.is_some());
 }
 
 fn render(theme: Theme, name: &str) -> PathBuf {
@@ -140,17 +275,8 @@ fn render(theme: Theme, name: &str) -> PathBuf {
         load_fonts(cx).unwrap();
         cx.set_global(theme);
     });
-    let (sidebar, thread) = fixture();
     let window = cx
-        .open_window(size(px(1100.), px(780.)), |_, cx| {
-            cx.new(|_| {
-                let mut workspace = Workspace::new(sidebar);
-                workspace.active = Some("a-1".into());
-                workspace.thread = Some(thread);
-                workspace.connection = ConnectionState::Connected;
-                workspace
-            })
-        })
+        .open_window(size(px(1100.), px(780.)), |_, cx| cx.new(|_| workspace()))
         .unwrap();
     cx.run_until_parked();
     let image = cx.capture_screenshot(window.into()).unwrap();

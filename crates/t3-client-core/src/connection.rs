@@ -36,6 +36,7 @@ impl ClientInfo {
 pub struct Environment {
     pub http: Http,
     pub environment_id: String,
+    pub label: String,
     pub credential: Credential,
     pub key: Option<Arc<ProofKey>>,
     pub client: ClientInfo,
@@ -74,7 +75,7 @@ impl Environment {
         base: url::Url,
         credential: &str,
         key: Option<Arc<ProofKey>>,
-        label: &str,
+        client_label: &str,
         client: ClientInfo,
     ) -> Result<Self> {
         let http = Http::new(base)?;
@@ -84,12 +85,17 @@ impl Environment {
             .and_then(Value::as_str)
             .context("descriptor without environmentId")?
             .to_owned();
+        let label = descriptor
+            .get("label")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         let token = http
             .exchange(
                 credential,
                 BOOTSTRAP_TOKEN_TYPE,
                 key.as_deref(),
-                Some(label),
+                Some(client_label),
             )
             .await?;
         let scheme = if token.token_type == "DPoP" {
@@ -100,6 +106,7 @@ impl Environment {
         Ok(Self {
             http,
             environment_id,
+            label,
             credential: Credential {
                 token: token.access_token,
                 scheme,
