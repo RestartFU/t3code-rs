@@ -49,5 +49,20 @@ status=0
 cp "$root/tests/e2e/client.mjs" "$root/tests/e2e/fastpath.mjs" "$work/"
 node "$work/client.mjs" 3901 3902 "$(server_pid 3901)" "$(server_pid 3902)" || status=$?
 node "$work/fastpath.mjs" 3901 3902 "$(server_pid 3901)" "$(server_pid 3902)" "$work/daemon.log" || status=$?
+pairing_credential() {
+  curl -fs -X POST -H "authorization: Bearer $T3CODE_DEV_AUTH_TOKEN" -H 'content-type: application/json' -d '{}' \
+    "http://127.0.0.1:$1/api/auth/pairing-token" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).credential))'
+}
+client="$root/target/release/t3code-client"
+for kind in bearer dpop; do
+  echo "client core, $kind, through the daemon:"
+  "$client" reconnect http://127.0.0.1:3901 "$(pairing_credential 3901)" "$kind" 3 || status=$?
+done
+echo "client core, direct:"
+"$client" reconnect http://127.0.0.1:3902 "$(pairing_credential 3902)" dpop 2 || status=$?
+echo "client core reconnecting while the server is stalled (round 1), through the daemon:"
+"$client" reconnect http://127.0.0.1:3901 "$(pairing_credential 3901)" dpop 3 "$(server_pid 3901)" || status=$?
+echo "client core reconnecting while the server is stalled (round 1), direct:"
+"$client" reconnect http://127.0.0.1:3902 "$(pairing_credential 3902)" dpop 3 "$(server_pid 3902)" || status=$?
 if [ "$status" -ne 0 ]; then tail -40 "$work/daemon.log"; fi
 exit "$status"

@@ -41,7 +41,8 @@ crates/
   t3-rpc            Effect RPC wire format
   t3-auth           session tokens, WebSocket tickets and DPoP proofs as the server checks them
   t3-daemon         the server front: owns the port and serves ported routes and methods
-  t3-client-core    (next) connection, auth, sync and state shared by the desktop and mobile apps
+  t3-client-core    connection, auth, sync and state shared by the desktop and mobile apps
+  t3-cli            `t3code-client`, a command line client over t3-client-core
 apps/
   desktop           (planned) GPUI
   mobile            (planned) SwiftUI and Jetpack Compose over t3-client-core through UniFFI

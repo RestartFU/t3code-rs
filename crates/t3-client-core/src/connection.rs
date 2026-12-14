@@ -1,0 +1,291 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
+use tokio::sync::{watch, Notify};
+use tokio::time::Instant;
+
+use crate::dpop::ProofKey;
+use crate::http::{now_seconds, Credential, Http, Scheme};
+use crate::rpc::{Session, StreamEvent, Subscription};
+
+pub const ORCHESTRATION_PROTOCOL: &str = "2";
+pub const CLIENT_CAPABILITIES: &str = "settingsSecretReferences,httpUsageLimitSources";
+pub const ACK_WINDOW: u32 = 4;
+
+#[derive(Clone)]
+pub struct ClientInfo {
+    pub surface: &'static str,
+    pub app_version: String,
+    pub device_type: &'static str,
+    pub os: &'static str,
+}
+
+impl ClientInfo {
+    pub fn desktop() -> Self {
+        Self {
+            surface: "desktop",
+            app_version: env!("CARGO_PKG_VERSION").to_owned(),
+            device_type: "desktop",
+            os: std::env::consts::OS,
+        }
+    }
+}
+
+pub struct Environment {
+    pub http: Http,
+    pub environment_id: String,
+    pub credential: Credential,
+    pub key: Option<Arc<ProofKey>>,
+    pub client: ClientInfo,
+}
+
+pub struct Connected {
+    pub session: Session,
+    pub config: Subscription,
+    pub initial_config: Value,
+    pub timings: Timings,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Timings {
+    pub ticket: Duration,
+    pub open: Duration,
+    pub ready: Duration,
+}
+
+pub fn server_config_input() -> Value {
+    json!({
+        "omitKeybindings": true,
+        "usageLimitSources": true,
+        "hostPressure": true,
+        "usageLimitsCommand": true,
+        "workspaceSnapshotsOnDemand": true,
+        "providerCatalogsOnDemand": true,
+        "providerCatalogDigests": true,
+        "discoveryDeltas": true,
+        "checkStampDeltas": true,
+    })
+}
+
+impl Environment {
+    fn socket_url(&self, ticket: &str) -> url::Url {
+        let mut url = self.http.url("/ws");
+        let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
+        url.set_scheme(scheme).expect("ws schemes are valid");
+        let proof_url = {
+            let mut http = self.http.url("/ws");
+            http.set_query(None);
+            http
+        };
+        {
+            let mut query = url.query_pairs_mut();
+            query.append_pair("wsTicket", ticket);
+            if let (Scheme::Dpop, Some(key)) = (self.credential.scheme, &self.key) {
+                query.append_pair(
+                    "dpop",
+                    &key.proof("GET", proof_url.as_str(), Some(ticket), now_seconds()),
+                );
+            }
+            query.append_pair("clientSurface", self.client.surface);
+            query.append_pair("clientAppVersion", &self.client.app_version);
+            query.append_pair("clientDeviceType", self.client.device_type);
+            query.append_pair("clientOs", self.client.os);
+            query.append_pair("connectionMethod", "direct");
+            query.append_pair("orchestrationProtocol", ORCHESTRATION_PROTOCOL);
+            query.append_pair("clientCapabilities", CLIENT_CAPABILITIES);
+            query.append_pair("frameParts", "1");
+            query.append_pair("ackWindow", &ACK_WINDOW.to_string());
+        }
+        url
+    }
+
+    pub async fn connect(&self) -> Result<Connected> {
+        let started = Instant::now();
+        let ticket = self
+            .http
+            .ticket(&self.credential, self.key.as_deref())
+            .await?;
+        let ticket_done = started.elapsed();
+        let session = Session::open(self.socket_url(&ticket.ticket), &[], 1).await?;
+        let open_done = started.elapsed();
+        let mut config = session
+            .subscribe("subscribeServerConfig", server_config_input())
+            .map_err(anyhow::Error::from)?;
+        let initial_config = loop {
+            match config.events.recv().await {
+                Some(StreamEvent::Items(items)) => {
+                    if let Some(snapshot) = items
+                        .into_iter()
+                        .find(|item| item.get("type").and_then(Value::as_str) == Some("snapshot"))
+                    {
+                        break snapshot;
+                    }
+                }
+                Some(StreamEvent::End(result)) => {
+                    result?;
+                    bail!("the server config stream ended before its snapshot");
+                }
+                None => bail!("the server config stream was dropped"),
+            }
+        };
+        let config_value = initial_config
+            .get("config")
+            .context("snapshot without config")?;
+        let environment = config_value
+            .get("environment")
+            .context("config without environment")?;
+        let id = environment
+            .get("environmentId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if id != self.environment_id {
+            bail!(
+                "connected to environment {id}, expected {}",
+                self.environment_id
+            );
+        }
+        if let Some(window) = environment
+            .pointer("/capabilities/wsAckWindow")
+            .and_then(Value::as_f64)
+        {
+            session.set_ack_window(window.floor() as u32);
+        }
+        Ok(Connected {
+            session,
+            config,
+            initial_config,
+            timings: Timings {
+                ticket: ticket_done,
+                open: open_done - ticket_done,
+                ready: started.elapsed() - open_done,
+            },
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Status {
+    Connecting {
+        attempt: u32,
+    },
+    Connected {
+        timings: Timings,
+    },
+    Waiting {
+        attempt: u32,
+        delay: Duration,
+        error: String,
+    },
+}
+
+pub struct Supervisor {
+    pub status: watch::Receiver<Status>,
+    pub session: watch::Receiver<Option<Session>>,
+    pub config: watch::Receiver<Option<Value>>,
+    wake: Arc<Notify>,
+}
+
+pub fn retry_delay(attempt: u32) -> Duration {
+    let ceiling = 250u64.saturating_mul(1 << attempt.min(3)).min(2_000);
+    let jitter = rand_fraction();
+    Duration::from_millis(ceiling / 2 + (ceiling as f64 / 2.0 * jitter) as u64)
+}
+
+fn rand_fraction() -> f64 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.subsec_nanos())
+        .unwrap_or(0);
+    f64::from(nanos % 1000) / 1000.0
+}
+
+impl Supervisor {
+    pub fn start(environment: Arc<Environment>) -> Self {
+        let (status_tx, status) = watch::channel(Status::Connecting { attempt: 0 });
+        let (session_tx, session) = watch::channel(None);
+        let (config_tx, config) = watch::channel(None);
+        let wake = Arc::new(Notify::new());
+        let wake_task = wake.clone();
+        tokio::spawn(async move {
+            let mut attempt = 0u32;
+            loop {
+                let _ = status_tx.send(Status::Connecting { attempt });
+                match environment.connect().await {
+                    Ok(mut connected) => {
+                        attempt = 0;
+                        let _ = config_tx.send(Some(connected.initial_config.clone()));
+                        let _ = session_tx.send(Some(connected.session.clone()));
+                        let _ = status_tx.send(Status::Connected {
+                            timings: connected.timings.clone(),
+                        });
+                        let mut closed = connected.session.closed();
+                        loop {
+                            tokio::select! {
+                                event = connected.config.events.recv() => match event {
+                                    Some(StreamEvent::Items(items)) => {
+                                        for item in items {
+                                            config_tx.send_modify(|current| apply_config_event(current, item));
+                                        }
+                                    }
+                                    _ => break,
+                                },
+                                _ = closed.changed() => break,
+                            }
+                        }
+                        connected.session.close();
+                        let _ = session_tx.send(None);
+                    }
+                    Err(error) => {
+                        let delay = retry_delay(attempt);
+                        let _ = status_tx.send(Status::Waiting {
+                            attempt,
+                            delay,
+                            error: format!("{error:#}"),
+                        });
+                        attempt = attempt.saturating_add(1);
+                        tokio::select! {
+                            _ = tokio::time::sleep(delay) => {}
+                            _ = wake_task.notified() => attempt = 0,
+                        }
+                    }
+                }
+            }
+        });
+        Self {
+            status,
+            session,
+            config,
+            wake,
+        }
+    }
+
+    pub fn wake(&self) {
+        self.wake.notify_one();
+    }
+}
+
+fn apply_config_event(current: &mut Option<Value>, event: Value) {
+    if event.get("type").and_then(Value::as_str) == Some("snapshot") {
+        *current = Some(event);
+        return;
+    }
+    let Some(snapshot) = current.as_mut().and_then(|value| value.get_mut("config")) else {
+        return;
+    };
+    let payload = event.get("payload").cloned().unwrap_or(Value::Null);
+    match event.get("type").and_then(Value::as_str) {
+        Some("providerStatuses") => {
+            if let Some(providers) = payload.get("providers") {
+                snapshot["providers"] = providers.clone();
+            }
+        }
+        Some("settingsUpdated") => {
+            if let Some(settings) = payload.get("settings") {
+                snapshot["settings"] = settings.clone();
+            }
+        }
+        _ => {}
+    }
+}

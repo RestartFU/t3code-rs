@@ -16,7 +16,7 @@ behind that, the architecture and the order of work.
 | Part | State |
 | --- | --- |
 | `t3code-daemon` | Runs the upstream server behind a Rust front; serves the whole reconnect handshake in Rust |
-| Shared client core | Planned |
+| Shared client core (`t3-client-core`) | Pairs (bearer and DPoP), connects, follows the server config and shell; reconnects in 15–40 ms. `t3code-client` drives it |
 | Desktop (GPUI) | Planned |
 | Mobile (SwiftUI and Compose over the Rust core) | Planned |
 
