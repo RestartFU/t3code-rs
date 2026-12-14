@@ -5,7 +5,9 @@ use gpui::{px, size, AppContext, HeadlessAppContext};
 use serde_json::{json, Value};
 
 use t3_desktop::assets::{load_fonts, Assets};
-use t3_desktop::model::{ConnectionState, SectionKind, SidebarModel, TimelineEntry};
+use t3_desktop::model::{
+    ConnectionState, EnvironmentInfo, SectionKind, SidebarModel, TimelineEntry,
+};
 use t3_desktop::theme::Theme;
 use t3_desktop::workspace::Workspace;
 
@@ -179,7 +181,11 @@ fn workspace() -> Workspace {
     let mut workspace = Workspace::new(SidebarModel::default());
     workspace.clock = now;
     workspace.connection = ConnectionState::Connected;
-    workspace.environment = Some(("env-local".into(), "This Mac".into()));
+    workspace.environment = Some(EnvironmentInfo {
+        id: "env-local".into(),
+        label: "This Mac".into(),
+        machine: Some("laptop".into()),
+    });
     workspace.store.begin_subscription(None);
     workspace.store.apply_items(&shell()).unwrap();
     workspace.shelves.toggle(SectionKind::Working);
@@ -196,7 +202,7 @@ fn workspace() -> Workspace {
     workspace.refresh();
     if let Some(thread) = workspace.thread.as_mut() {
         thread.model_label = "GPT-5.4".into();
-        thread.runtime_mode = "Full access".into();
+        thread.runtime_mode = "full-access".into();
         thread.entries = vec![
             TimelineEntry::User {
                 text: "Answer the websocket ticket and upgrade from Rust while Node is busy.".into(),

@@ -8,6 +8,8 @@ use t3_client_core::connection::{ClientInfo, Environment, Status, Supervisor};
 use t3_client_core::local::{now_ms, LocalBackend};
 use t3_client_core::resume::advance;
 use t3_client_core::rpc::{Session, StreamEvent, Subscription};
+use t3_thread_model::projection::ThreadProjection;
+use t3_thread_model::{ApplyOutcome, ThreadStore, SUBSCRIBE_THREAD_METHOD};
 use tokio::sync::{mpsc, watch};
 
 pub use t3_client_core::local::default_t3_home;
@@ -24,6 +26,7 @@ pub enum Update {
     Environment {
         id: String,
         label: String,
+        machine: Option<String>,
     },
     Connecting {
         attempt: u32,
@@ -38,13 +41,9 @@ pub enum Update {
         after: Option<u64>,
     },
     Shell(Vec<Value>),
-    ThreadSubscribed {
-        thread_id: String,
-        after: Option<u64>,
-    },
     Thread {
         thread_id: String,
-        items: Vec<Value>,
+        projection: Option<Arc<ThreadProjection>>,
     },
     Response {
         id: u64,
@@ -118,24 +117,6 @@ fn subscribe_shell(session: &Session, after: Option<u64>) -> Option<Subscription
         .ok()
 }
 
-fn subscribe_thread(
-    session: &Session,
-    thread_id: &str,
-    after: Option<u64>,
-) -> Option<Subscription> {
-    let mut input = json!({
-        "threadId": thread_id,
-        "requestCompletionMarker": true,
-        "acceptTextDeltas": true,
-    });
-    if let Some(after) = after {
-        input["afterSequence"] = after.into();
-    }
-    session
-        .subscribe("orchestration.subscribeThread", input)
-        .ok()
-}
-
 async fn next_event(subscription: &mut Option<Subscription>) -> Option<StreamEvent> {
     match subscription {
         Some(subscription) => subscription.events.recv().await,
@@ -146,7 +127,7 @@ async fn next_event(subscription: &mut Option<Subscription>) -> Option<StreamEve
 struct Follower {
     updates: mpsc::UnboundedSender<Update>,
     shell_sequence: Option<u64>,
-    thread: Option<(String, Option<u64>)>,
+    thread: Option<(String, ThreadStore)>,
 }
 
 impl Follower {
@@ -155,17 +136,45 @@ impl Follower {
     }
 
     fn open_thread(&mut self, session: &Session) -> Option<Subscription> {
-        let (thread_id, after) = self.thread.clone()?;
-        let subscription = subscribe_thread(session, &thread_id, after)?;
-        self.send(Update::ThreadSubscribed { thread_id, after });
-        Some(subscription)
+        let (thread_id, store) = self.thread.as_mut()?;
+        let input = store.subscribe_input(thread_id);
+        session.subscribe(SUBSCRIBE_THREAD_METHOD, input).ok()
+    }
+
+    fn thread_items(&mut self, items: &[Value], session: &Session) -> Option<Subscription> {
+        let (thread_id, store) = self.thread.as_mut()?;
+        let outcome = store.apply_items(items);
+        let projection = store.projection().cloned().map(Arc::new);
+        let thread_id = thread_id.clone();
+        match outcome {
+            Ok(ApplyOutcome::Unchanged) => None,
+            Ok(ApplyOutcome::Applied) => {
+                self.send(Update::Thread {
+                    thread_id,
+                    projection,
+                });
+                None
+            }
+            Ok(ApplyOutcome::Deleted) => {
+                self.send(Update::Thread {
+                    thread_id,
+                    projection: None,
+                });
+                None
+            }
+            Ok(ApplyOutcome::SnapshotRequired) => self.open_thread(session),
+            Err(error) => {
+                self.send(Update::Failed(format!("thread stream: {error:?}")));
+                None
+            }
+        }
     }
 
     fn command(&mut self, command: Command, session: &Session, thread: &mut Option<Subscription>) {
         match command {
             Command::OpenThread(thread_id) => {
                 *thread = None;
-                self.thread = Some((thread_id, None));
+                self.thread = Some((thread_id, ThreadStore::new()));
                 *thread = self.open_thread(session);
             }
             Command::CloseThread => {
@@ -202,7 +211,7 @@ impl Follower {
                 tokio::select! {
                     changed = session.changed() => if changed.is_err() { return },
                     command = commands.recv() => match command {
-                        Some(Command::OpenThread(thread_id)) => self.thread = Some((thread_id, None)),
+                        Some(Command::OpenThread(thread_id)) => self.thread = Some((thread_id, ThreadStore::new())),
                         Some(Command::CloseThread) => self.thread = None,
                         Some(Command::Request { id, .. }) => {
                             self.send(Update::Response { id, result: Err("not connected".into()) });
@@ -237,12 +246,8 @@ impl Follower {
                     },
                     event = next_event(&mut thread) => match event {
                         Some(StreamEvent::Items(items)) => {
-                            if let Some((thread_id, after)) = self.thread.as_mut() {
-                                *after = advance(*after, &items);
-                                let thread_id = thread_id.clone();
-                                if !self.send(Update::Thread { thread_id, items }) {
-                                    return;
-                                }
+                            if let Some(resubscribed) = self.thread_items(&items, &current) {
+                                thread = Some(resubscribed);
                             }
                         }
                         _ => thread = None,
@@ -287,6 +292,7 @@ pub fn spawn(target: Target) -> Handle {
                 let _ = updates.send(Update::Environment {
                     id: environment.environment_id.clone(),
                     label: environment.label.clone(),
+                    machine: environment.machine.clone(),
                 });
                 let supervisor = Supervisor::start(environment);
                 tokio::spawn(forward_status(supervisor.status.clone(), updates.clone()));

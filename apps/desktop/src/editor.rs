@@ -147,6 +147,10 @@ impl Focusable for Editor {
 }
 
 impl Editor {
+    pub fn is_empty(&self) -> bool {
+        self.content.trim().is_empty()
+    }
+
     pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         Self {
             focus_handle: cx.focus_handle(),

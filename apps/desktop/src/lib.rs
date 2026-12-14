@@ -6,4 +6,5 @@ pub mod model;
 pub mod projection;
 pub mod sidebar;
 pub mod theme;
+pub mod timeline;
 pub mod workspace;

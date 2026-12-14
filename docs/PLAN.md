@@ -42,9 +42,11 @@ crates/
   t3-auth           session tokens, WebSocket tickets and DPoP proofs as the server checks them
   t3-daemon         the server front: owns the port and serves ported routes and methods
   t3-client-core    connection, auth, sync and state shared by the desktop and mobile apps
+  t3-shell-model    the sidebar's thread list: grouping, status, shelves and sorting
+  t3-thread-model   a thread's stream, history and timeline rows, and the commands it sends
   t3-cli            `t3code-client`, a command line client over t3-client-core
 apps/
-  desktop           (planned) GPUI
+  desktop           GPUI app: sidebar, timeline, composer; starts its own daemon
   mobile            (planned) SwiftUI and Jetpack Compose over t3-client-core through UniFFI
 parity/             one folder per ported unit: verbatim upstream source, rust-anything crate
 tests/              preload tests and end-to-end checks against the real upstream server
@@ -84,11 +86,11 @@ Rust core. The desktop app uses GPUI, which Phoenix uses for its desktop client.
 
 ### Client core, desktop and mobile
 
-1. **`t3-client-core`.** Port `client-runtime`'s connection, RPC session, auth and state.
+1. **Done: `t3-client-core`.** Port `client-runtime`'s connection, RPC session, auth and state.
    Reconnecting is the one deliberate change from upstream. A busy server that answers pings is not
    a failure, so nothing should back off for minutes. Pick a socket by racing the known routes. Show
    cached state while it connects.
-2. **Desktop.** A GPUI app with upstream's layout and behavior, screen by screen: shell and sidebar,
+2. **Desktop.** In progress. A GPUI app with upstream's layout and behavior, screen by screen: shell and sidebar,
    thread list, thread view and markdown, composer, terminal, diffs and review, pull requests and
    issues, settings. Screenshot parity runs against the web app.
 3. **Mobile.** UniFFI bindings to `t3-client-core`, then SwiftUI and Compose screens that match

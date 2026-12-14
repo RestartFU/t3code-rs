@@ -5,19 +5,36 @@ use gpui::{px, size, AppContext, HeadlessAppContext};
 use serde_json::Value;
 
 use t3_desktop::assets::{load_fonts, Assets};
-use t3_desktop::model::{ConnectionState, SidebarModel};
+use t3_desktop::model::{ConnectionState, EnvironmentInfo, SidebarModel};
 use t3_desktop::theme::Theme;
 use t3_desktop::workspace::{now_ms, Workspace};
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (shell, out, theme, select) = match args.as_slice() {
-        [shell, out, theme] => (shell, out, theme, None),
-        [shell, out, theme, select] => (shell, out, theme, Some(select.clone())),
-        _ => bail!("render <shell.json> <out.png> <dark|light> [thread title]"),
+    let (shell, out, theme, environment, select) = match args.as_slice() {
+        [shell, out, theme, environment] => (shell, out, theme, environment, None),
+        [shell, out, theme, environment, select] => {
+            (shell, out, theme, environment, Some(select.clone()))
+        }
+        _ => bail!("render <shell.json> <out.png> <dark|light> <descriptor.json> [thread title]"),
+    };
+    let descriptor: Value = serde_json::from_slice(&std::fs::read(environment)?)?;
+    let environment = EnvironmentInfo {
+        id: descriptor["environmentId"]
+            .as_str()
+            .unwrap_or("local")
+            .to_owned(),
+        label: descriptor["label"].as_str().unwrap_or_default().to_owned(),
+        machine: descriptor["platform"]["machine"]
+            .as_str()
+            .map(str::to_owned),
     };
     let items: Vec<Value> = serde_json::from_slice(&std::fs::read(shell)?)?;
-    let theme = if theme == "light" { Theme::light() } else { Theme::dark() };
+    let theme = if theme == "light" {
+        Theme::light()
+    } else {
+        Theme::dark()
+    };
     let text_system =
         Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Inter"));
     let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(Assets), || {
@@ -33,6 +50,7 @@ fn main() -> Result<()> {
             let mut workspace = Workspace::new(SidebarModel::default());
             workspace.clock = now_ms;
             workspace.connection = ConnectionState::Connected;
+            workspace.environment = Some(environment);
             workspace.store.begin_subscription(None);
             workspace.store.apply_items(&items).expect("shell items");
             workspace.refresh();

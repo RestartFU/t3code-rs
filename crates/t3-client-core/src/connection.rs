@@ -37,6 +37,7 @@ pub struct Environment {
     pub http: Http,
     pub environment_id: String,
     pub label: String,
+    pub machine: Option<String>,
     pub credential: Credential,
     pub key: Option<Arc<ProofKey>>,
     pub client: ClientInfo,
@@ -90,6 +91,10 @@ impl Environment {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
+        let machine = descriptor
+            .pointer("/platform/machine")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let token = http
             .exchange(
                 credential,
@@ -107,6 +112,7 @@ impl Environment {
             http,
             environment_id,
             label,
+            machine,
             credential: Credential {
                 token: token.access_token,
                 scheme,

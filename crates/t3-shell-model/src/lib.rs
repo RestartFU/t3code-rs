@@ -2,6 +2,7 @@ pub mod collate;
 pub mod iso;
 pub mod models;
 pub mod pin_order;
+pub mod project_identity;
 pub mod reducer;
 pub mod store;
 pub mod thread_groups;
