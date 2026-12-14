@@ -1,5 +1,6 @@
 pub mod b64;
 pub mod claims;
+pub mod desktop_bootstrap;
 pub mod dpop;
 pub mod iso;
 pub mod signer;

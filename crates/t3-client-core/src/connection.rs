@@ -7,7 +7,7 @@ use tokio::sync::{watch, Notify};
 use tokio::time::Instant;
 
 use crate::dpop::ProofKey;
-use crate::http::{now_seconds, Credential, Http, Scheme};
+use crate::http::{now_seconds, Credential, Http, Scheme, BOOTSTRAP_TOKEN_TYPE};
 use crate::rpc::{Session, StreamEvent, Subscription};
 
 pub const ORCHESTRATION_PROTOCOL: &str = "2";
@@ -70,6 +70,45 @@ pub fn server_config_input() -> Value {
 }
 
 impl Environment {
+    pub async fn pair(
+        base: url::Url,
+        credential: &str,
+        key: Option<Arc<ProofKey>>,
+        label: &str,
+        client: ClientInfo,
+    ) -> Result<Self> {
+        let http = Http::new(base)?;
+        let descriptor = http.descriptor().await?;
+        let environment_id = descriptor
+            .get("environmentId")
+            .and_then(Value::as_str)
+            .context("descriptor without environmentId")?
+            .to_owned();
+        let token = http
+            .exchange(
+                credential,
+                BOOTSTRAP_TOKEN_TYPE,
+                key.as_deref(),
+                Some(label),
+            )
+            .await?;
+        let scheme = if token.token_type == "DPoP" {
+            Scheme::Dpop
+        } else {
+            Scheme::Bearer
+        };
+        Ok(Self {
+            http,
+            environment_id,
+            credential: Credential {
+                token: token.access_token,
+                scheme,
+            },
+            key,
+            client,
+        })
+    }
+
     fn socket_url(&self, ticket: &str) -> url::Url {
         let mut url = self.http.url("/ws");
         let scheme = if url.scheme() == "https" { "wss" } else { "ws" };

@@ -6,7 +6,7 @@ version=${T3_VERSION:-0.1.16}
 work=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$work"' EXIT
 
-cargo build --release --quiet --manifest-path "$root/Cargo.toml"
+cargo build --release --quiet --manifest-path "$root/Cargo.toml" -p t3-daemon -p t3-cli
 daemon="$root/target/release/t3code-daemon"
 
 cd "$work"
@@ -64,5 +64,9 @@ echo "client core reconnecting while the server is stalled (round 1), through th
 "$client" reconnect http://127.0.0.1:3901 "$(pairing_credential 3901)" dpop 3 "$(server_pid 3901)" || status=$?
 echo "client core reconnecting while the server is stalled (round 1), direct:"
 "$client" reconnect http://127.0.0.1:3902 "$(pairing_credential 3902)" dpop 3 "$(server_pid 3902)" || status=$?
+echo "desktop launch: spawn the daemon with a desktop bootstrap, pair, synchronize the shell:"
+env -u T3CODE_MODE -u VITE_DEV_SERVER_URL -u T3CODE_DEV_AUTH_TOKEN -u NODE_OPTIONS -u T3CODE_HOME \
+  PATH="$(dirname "$upstream"):$PATH" \
+  "$client" local "$work/local-home" "$daemon" || status=$?
 if [ "$status" -ne 0 ]; then tail -40 "$work/daemon.log"; fi
 exit "$status"

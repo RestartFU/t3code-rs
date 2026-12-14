@@ -132,3 +132,17 @@ fn dpop_proofs_verify_like_the_server() {
     let tampered = format!("{good}A");
     assert!(dpop::verify(&tampered, &expected).is_none());
 }
+
+#[test]
+fn desktop_bootstrap_tokens_match_upstream() {
+    use t3_auth::desktop_bootstrap::{current_token, is_valid, WINDOW_MS};
+    let now = 1_765_700_000_000;
+    let token = current_token("secret-abc", now);
+    assert_eq!(
+        token,
+        "d520f0e6a6b9fc7000a3a8a80cf4abe7b0468a73f3ed170e7f7968a10d4f5ead"
+    );
+    assert!(is_valid("secret-abc", &token, now + WINDOW_MS));
+    assert!(!is_valid("secret-abc", &token, now + 2 * WINDOW_MS));
+    assert!(!is_valid("secret-abd", &token, now));
+}

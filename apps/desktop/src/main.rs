@@ -1,16 +1,33 @@
 use gpui::{prelude::*, px, size, App, Bounds, TitlebarOptions, WindowBounds, WindowOptions};
 
 use t3_desktop::assets::{load_fonts, Assets};
+use t3_desktop::backend::{self, Target};
 use t3_desktop::model::SidebarModel;
 use t3_desktop::theme::Theme;
 use t3_desktop::workspace::Workspace;
 
-fn main() {
+fn target() -> anyhow::Result<Target> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.as_slice() {
+        [] => Ok(Target::Local {
+            t3_home: backend::default_t3_home(),
+        }),
+        [flag, base, credential] if flag == "--connect" => Ok(Target::Remote {
+            base: url::Url::parse(base)?,
+            credential: credential.clone(),
+        }),
+        _ => anyhow::bail!("usage: t3code-desktop [--connect <base-url> <pairing-credential>]"),
+    }
+}
+
+fn main() -> anyhow::Result<()> {
+    let target = target()?;
     gpui_platform::application()
         .with_assets(Assets)
-        .run(|cx: &mut App| {
+        .run(move |cx: &mut App| {
             load_fonts(cx).expect("bundled fonts load");
             cx.set_global(Theme::dark());
+            let mut updates = backend::spawn(target);
             let bounds = Bounds::centered(None, size(px(1100.), px(780.)), cx);
             cx.open_window(
                 WindowOptions {
@@ -24,9 +41,27 @@ fn main() {
                     app_id: Some("t3code-rs".into()),
                     ..Default::default()
                 },
-                |_, cx| cx.new(|_| Workspace::new(SidebarModel::default())),
+                |_, cx| {
+                    cx.new(|cx: &mut gpui::Context<Workspace>| {
+                        cx.spawn(async move |this, cx| {
+                            while let Some(update) = updates.recv().await {
+                                if this
+                                    .update(cx, |workspace: &mut Workspace, cx| {
+                                        workspace.apply(update, cx)
+                                    })
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                            }
+                        })
+                        .detach();
+                        Workspace::new(SidebarModel::default())
+                    })
+                },
             )
             .detach_and_log_err(cx);
             cx.activate(true);
         });
+    Ok(())
 }

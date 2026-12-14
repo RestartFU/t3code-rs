@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod backend;
 pub mod chat;
 pub mod model;
 pub mod sidebar;

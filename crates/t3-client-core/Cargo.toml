@@ -9,6 +9,7 @@ description = "Connection, auth and state shared by the desktop and mobile apps"
 [dependencies]
 anyhow.workspace = true
 futures-util.workspace = true
+libc = "0.2"
 p256 = { version = "0.13", features = ["ecdsa", "std"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "http2"] }
 serde.workspace = true

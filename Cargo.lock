@@ -5800,6 +5800,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "serde_json",
+ "t3-auth",
  "t3-client-core",
  "tokio",
  "url",
@@ -5811,6 +5812,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "futures-util",
+ "libc",
  "p256",
  "reqwest",
  "serde",
@@ -5861,6 +5863,12 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "gpui_renderer_wgpu",
+ "serde_json",
+ "t3-auth",
+ "t3-client-core",
+ "tokio",
+ "url",
+ "uuid",
 ]
 
 [[package]]
