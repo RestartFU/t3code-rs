@@ -1,0 +1,72 @@
+# t3code-rs
+
+> **Unofficial.** This project is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.
+> It is derived from the MIT-licensed [T3 Code source](https://github.com/pingdotgg/t3code) and uses
+> none of its logos, wordmarks or icons.
+
+A Rust rewrite of T3 Code: the daemon, a GPUI desktop app and native mobile apps over one shared Rust
+core. The behavior must match upstream exactly. Every piece that moves to Rust is checked against the
+upstream code it replaces before it ships.
+
+The first goal is reconnecting without the wait. See [docs/PLAN.md](docs/PLAN.md) for the measurements
+behind that, the architecture and the order of work.
+
+## Status
+
+| Part | State |
+| --- | --- |
+| `t3code-daemon` | Runs the upstream server behind a Rust front and passes the end-to-end checks below |
+| Shared client core | Planned |
+| Desktop (GPUI) | Planned |
+| Mobile (SwiftUI and Compose over the Rust core) | Planned |
+
+## The daemon today
+
+`t3code-daemon` takes the same arguments as the upstream `t3` server binary and runs it as a child
+process. The Rust front owns the public port. A small preload, loaded with `--require`, moves the
+server's listener onto a private unix socket and leaves everything else unchanged:
+
+- Node still believes it listens on the configured host and port. Auth policy, advertised endpoints,
+  pairing links and `server-runtime.json` are the same as upstream.
+- Each connection starts with the client's real address, so Node's address checks (private network
+  only, Tailscale peer, direct route) see the real client.
+- A failed public bind reaches Node as the same `listen` error it would have raised itself.
+
+On `/ws` the front reads the Effect RPC frames. Requests, acks and interrupts go to the server
+byte for byte. The front answers RPC pings itself and sends the idle heartbeat itself. Neither is
+ever inserted inside a split frame. When Node's event loop stalls, the client therefore sees a live
+socket instead of timing out and backing off. The front compresses with permessage-deflate on
+the client side. That work used to run on Node's event loop.
+
+Measured against the real upstream 0.1.16 server with a 15 s event-loop stall injected:
+
+| | Through the daemon | Direct to Node |
+| --- | --- | --- |
+| RPC ping while Node is stalled | 1.2 ms | 18.6 s |
+| Bad ticket | same 401 body | same 401 body |
+| `server.probe`, `server.getConfig` | same | same |
+
+```sh
+t3code-daemon --upstream ~/.t3/runtime/versions/0.1.16/t3 serve --host 0.0.0.0 --port 3773
+```
+
+`--upstream` points at the server executable itself, not the npm launcher. Without it, `t3` is looked
+up on `PATH`.
+
+## Checks
+
+```sh
+cargo test                                      # Rust unit tests
+node --test tests/preload/preload.test.mjs      # the listen redirect and peer header
+tests/e2e/run.sh                                # daemon vs. upstream, real server from npm
+parity/run.sh                                   # rust-anything record, diff and gate per ported unit
+```
+
+`parity/` holds the ported units checked with [rust-anything](https://github.com/erkamyaman/rust-anything).
+Each unit holds a verbatim copy of the upstream source at the commit in [UPSTREAM](UPSTREAM).
+`parity/check-verbatim.sh` fails when upstream drifts from that copy. The frame-splitting unit passes its
+gate with 436/436 recorded cases and about 150 fresh and perturbed inputs.
+
+## License
+
+MIT, like upstream. See [LICENSE](LICENSE).

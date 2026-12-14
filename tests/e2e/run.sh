@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+version=${T3_VERSION:-0.1.16}
+work=$(mktemp -d)
+trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$work"' EXIT
+
+cargo build --release --quiet --manifest-path "$root/Cargo.toml"
+daemon="$root/target/release/t3code-daemon"
+
+cd "$work"
+npm init -y >/dev/null
+npm install --silent "t3@$version" ws@8 >/dev/null
+export T3CODE_HOME="$work/runtime-home"
+./node_modules/.bin/t3 --version >/dev/null
+upstream=$(ls -d "$T3CODE_HOME"/runtime/versions/"$version"/t3)
+
+export T3CODE_MODE=web
+export VITE_DEV_SERVER_URL=http://127.0.0.1:5999
+export T3CODE_DEV_AUTH_TOKEN=e2e-dev-token-0123456789abcdef0123456789
+export T3CODE_NO_BROWSER=1
+export T3CODE_TEST_STALL_MS=${T3CODE_TEST_STALL_MS:-15000}
+export NODE_OPTIONS="--require $root/tests/e2e/stall.cjs"
+
+"$daemon" --upstream "$upstream" serve --host 127.0.0.1 --port 3901 --base-dir "$work/daemon-home" >"$work/daemon.log" 2>&1 &
+"$upstream" serve --host 127.0.0.1 --port 3902 --base-dir "$work/direct-home" >"$work/direct.log" 2>&1 &
+
+wait_for() {
+  for _ in $(seq 1 240); do
+    curl -fs -o /dev/null "http://127.0.0.1:$1/" && return 0
+    sleep 0.5
+  done
+  echo "port $1 never answered" >&2
+  tail -50 "$work/daemon.log" "$work/direct.log" >&2
+  return 1
+}
+wait_for 3901
+wait_for 3902
+
+server_pid() {
+  pgrep -f -- "--port $1" | while read -r pid; do
+    exe=$(readlink "/proc/$pid/exe" || true)
+    [ "$exe" = "$(readlink -f "$upstream")" ] && echo "$pid"
+  done | head -1
+}
+
+status=0
+cp "$root/tests/e2e/client.mjs" "$work/client.mjs"
+node "$work/client.mjs" 3901 3902 "$(server_pid 3901)" "$(server_pid 3902)" || status=$?
+if [ "$status" -ne 0 ]; then tail -40 "$work/daemon.log"; fi
+exit "$status"

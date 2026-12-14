@@ -1,0 +1,11 @@
+[package]
+name = "t3-rpc"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Effect RPC wire format as spoken by the T3 Code daemon's /ws socket"
+
+[dependencies]
+t3-frame-parts.workspace = true
+serde_json.workspace = true

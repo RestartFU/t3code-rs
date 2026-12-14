@@ -1,0 +1,54 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "socketFrameParts.ts",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "socketframeparts-rs",
+  "exports": [
+    {
+      "name": "parseSocketAckWindow",
+      "file": "socketFrameParts.ts",
+      "line": 9,
+      "params": [
+        {
+          "name": "value",
+          "ts_type": "string | null | undefined",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "number",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "splitSocketFrame",
+      "file": "socketFrameParts.ts",
+      "line": 29,
+      "params": [
+        {
+          "name": "frame",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "partBytes",
+          "ts_type": "unknown",
+          "optional": true,
+          "rest": false
+        }
+      ],
+      "returns": "ReadonlyArray<string>",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": []
+}

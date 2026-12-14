@@ -1,0 +1,1 @@
+{ "name": "socket-frame-parts-parity", "private": true, "type": "module", "main": "socketFrameParts.ts" }
