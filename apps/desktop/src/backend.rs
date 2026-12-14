@@ -6,7 +6,8 @@ use serde_json::{json, Value};
 use t3_auth::desktop_bootstrap;
 use t3_client_core::connection::{ClientInfo, Environment, Status, Supervisor};
 use t3_client_core::local::{now_ms, LocalBackend};
-use t3_client_core::rpc::StreamEvent;
+use t3_client_core::resume::advance;
+use t3_client_core::rpc::{Session, StreamEvent, Subscription};
 use tokio::sync::{mpsc, watch};
 
 pub use t3_client_core::local::default_t3_home;
@@ -20,13 +21,51 @@ pub enum Target {
 
 #[derive(Debug)]
 pub enum Update {
-    Environment { id: String, label: String },
-    Connecting { attempt: u32 },
+    Environment {
+        id: String,
+        label: String,
+    },
+    Connecting {
+        attempt: u32,
+    },
     Connected,
-    Waiting { attempt: u32, error: String },
+    Waiting {
+        attempt: u32,
+        error: String,
+    },
     Failed(String),
-    ShellReset,
+    ShellSubscribed {
+        after: Option<u64>,
+    },
     Shell(Vec<Value>),
+    ThreadSubscribed {
+        thread_id: String,
+        after: Option<u64>,
+    },
+    Thread {
+        thread_id: String,
+        items: Vec<Value>,
+    },
+    Response {
+        id: u64,
+        result: Result<Value, String>,
+    },
+}
+
+#[derive(Debug)]
+pub enum Command {
+    OpenThread(String),
+    CloseThread,
+    Request {
+        id: u64,
+        method: String,
+        payload: Value,
+    },
+}
+
+pub struct Handle {
+    pub updates: mpsc::UnboundedReceiver<Update>,
+    pub commands: mpsc::UnboundedSender<Command>,
 }
 
 async fn environment(target: Target) -> Result<(Arc<Environment>, Option<LocalBackend>)> {
@@ -69,52 +108,165 @@ async fn forward_status(
     }
 }
 
-async fn follow_shell(supervisor: &Supervisor, updates: &mpsc::UnboundedSender<Update>) {
-    let mut session = supervisor.session.clone();
-    loop {
-        let current = session.borrow_and_update().clone();
-        let Some(current) = current else {
-            if session.changed().await.is_err() {
-                return;
+fn subscribe_shell(session: &Session, after: Option<u64>) -> Option<Subscription> {
+    let mut input = json!({ "requestCompletionMarker": true });
+    if let Some(after) = after {
+        input["afterSequence"] = after.into();
+    }
+    session
+        .subscribe("orchestration.subscribeShell", input)
+        .ok()
+}
+
+fn subscribe_thread(
+    session: &Session,
+    thread_id: &str,
+    after: Option<u64>,
+) -> Option<Subscription> {
+    let mut input = json!({
+        "threadId": thread_id,
+        "requestCompletionMarker": true,
+        "acceptTextDeltas": true,
+    });
+    if let Some(after) = after {
+        input["afterSequence"] = after.into();
+    }
+    session
+        .subscribe("orchestration.subscribeThread", input)
+        .ok()
+}
+
+async fn next_event(subscription: &mut Option<Subscription>) -> Option<StreamEvent> {
+    match subscription {
+        Some(subscription) => subscription.events.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+struct Follower {
+    updates: mpsc::UnboundedSender<Update>,
+    shell_sequence: Option<u64>,
+    thread: Option<(String, Option<u64>)>,
+}
+
+impl Follower {
+    fn send(&self, update: Update) -> bool {
+        self.updates.send(update).is_ok()
+    }
+
+    fn open_thread(&mut self, session: &Session) -> Option<Subscription> {
+        let (thread_id, after) = self.thread.clone()?;
+        let subscription = subscribe_thread(session, &thread_id, after)?;
+        self.send(Update::ThreadSubscribed { thread_id, after });
+        Some(subscription)
+    }
+
+    fn command(&mut self, command: Command, session: &Session, thread: &mut Option<Subscription>) {
+        match command {
+            Command::OpenThread(thread_id) => {
+                *thread = None;
+                self.thread = Some((thread_id, None));
+                *thread = self.open_thread(session);
             }
-            continue;
-        };
-        let mut shell = match current.subscribe(
-            "orchestration.subscribeShell",
-            json!({ "requestCompletionMarker": true }),
-        ) {
-            Ok(shell) => shell,
-            Err(_) => {
+            Command::CloseThread => {
+                *thread = None;
+                self.thread = None;
+            }
+            Command::Request {
+                id,
+                method,
+                payload,
+            } => {
+                let session = session.clone();
+                let updates = self.updates.clone();
+                tokio::spawn(async move {
+                    let result = session
+                        .request(&method, payload)
+                        .await
+                        .map_err(|error| error.to_string());
+                    let _ = updates.send(Update::Response { id, result });
+                });
+            }
+        }
+    }
+
+    async fn run(
+        &mut self,
+        supervisor: &Supervisor,
+        commands: &mut mpsc::UnboundedReceiver<Command>,
+    ) {
+        let mut session = supervisor.session.clone();
+        loop {
+            let current = session.borrow_and_update().clone();
+            let Some(current) = current else {
+                tokio::select! {
+                    changed = session.changed() => if changed.is_err() { return },
+                    command = commands.recv() => match command {
+                        Some(Command::OpenThread(thread_id)) => self.thread = Some((thread_id, None)),
+                        Some(Command::CloseThread) => self.thread = None,
+                        Some(Command::Request { id, .. }) => {
+                            self.send(Update::Response { id, result: Err("not connected".into()) });
+                        }
+                        None => return,
+                    },
+                }
+                continue;
+            };
+            let Some(mut shell) = subscribe_shell(&current, self.shell_sequence) else {
                 if session.changed().await.is_err() {
                     return;
                 }
                 continue;
+            };
+            if !self.send(Update::ShellSubscribed {
+                after: self.shell_sequence,
+            }) {
+                return;
             }
-        };
-        let _ = updates.send(Update::ShellReset);
-        loop {
-            tokio::select! {
-                event = shell.events.recv() => match event {
-                    Some(StreamEvent::Items(items)) => {
-                        if updates.send(Update::Shell(items)).is_err() {
+            let mut thread = self.open_thread(&current);
+            loop {
+                tokio::select! {
+                    event = shell.events.recv() => match event {
+                        Some(StreamEvent::Items(items)) => {
+                            self.shell_sequence = advance(self.shell_sequence, &items);
+                            if !self.send(Update::Shell(items)) {
+                                return;
+                            }
+                        }
+                        _ => break,
+                    },
+                    event = next_event(&mut thread) => match event {
+                        Some(StreamEvent::Items(items)) => {
+                            if let Some((thread_id, after)) = self.thread.as_mut() {
+                                *after = advance(*after, &items);
+                                let thread_id = thread_id.clone();
+                                if !self.send(Update::Thread { thread_id, items }) {
+                                    return;
+                                }
+                            }
+                        }
+                        _ => thread = None,
+                    },
+                    command = commands.recv() => match command {
+                        Some(command) => self.command(command, &current, &mut thread),
+                        None => return,
+                    },
+                    changed = session.changed() => {
+                        if changed.is_err() {
                             return;
                         }
+                        break;
                     }
-                    _ => break,
-                },
-                changed = session.changed() => {
-                    if changed.is_err() {
-                        return;
-                    }
-                    break;
                 }
             }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     }
 }
 
-pub fn spawn(target: Target) -> mpsc::UnboundedReceiver<Update> {
+pub fn spawn(target: Target) -> Handle {
     let (updates, receiver) = mpsc::unbounded_channel();
+    let (commands_tx, mut commands) = mpsc::unbounded_channel();
     std::thread::Builder::new()
         .name("t3-backend".into())
         .spawn(move || {
@@ -138,9 +290,18 @@ pub fn spawn(target: Target) -> mpsc::UnboundedReceiver<Update> {
                 });
                 let supervisor = Supervisor::start(environment);
                 tokio::spawn(forward_status(supervisor.status.clone(), updates.clone()));
-                follow_shell(&supervisor, &updates).await;
+                Follower {
+                    updates,
+                    shell_sequence: None,
+                    thread: None,
+                }
+                .run(&supervisor, &mut commands)
+                .await;
             });
         })
         .expect("backend thread");
-    receiver
+    Handle {
+        updates: receiver,
+        commands: commands_tx,
+    }
 }

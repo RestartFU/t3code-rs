@@ -94,6 +94,7 @@ fn row(
         .unwrap_or_default();
     SidebarRow {
         key: key.into(),
+        thread_id: thread.id.clone().into(),
         title: thread.title.clone().into(),
         project_name: project_name.into(),
         environment: (!environment.label.is_empty())

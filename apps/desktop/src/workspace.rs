@@ -1,7 +1,7 @@
 use gpui::{div, prelude::*, Context, SharedString, Window};
 use t3_shell_model::store::ShellStore;
 
-use crate::backend::Update;
+use crate::backend::{Command, Update};
 use crate::chat;
 use crate::model::{ConnectionState, SectionKind, SidebarModel, ThreadView};
 use crate::projection::{self, Shelves};
@@ -19,6 +19,8 @@ pub struct Workspace {
     pub environment: Option<(String, String)>,
     pub shelves: Shelves,
     pub clock: fn() -> i64,
+    pub commands: Option<tokio::sync::mpsc::UnboundedSender<Command>>,
+    pub thread_items: Vec<serde_json::Value>,
 }
 
 pub fn now_ms() -> i64 {
@@ -41,6 +43,8 @@ impl Workspace {
             environment: None,
             shelves: Shelves::default(),
             clock: now_ms,
+            commands: None,
+            thread_items: Vec::new(),
         }
     }
 
@@ -98,7 +102,18 @@ impl Workspace {
                 self.environment = Some((id, label));
                 self.refresh();
             }
-            Update::ShellReset => self.store.begin_subscription(None),
+            Update::ShellSubscribed { after } => self.store.begin_subscription(after),
+            Update::ThreadSubscribed { after, .. } => {
+                if after.is_none() {
+                    self.thread_items.clear();
+                }
+            }
+            Update::Thread { thread_id, items } => {
+                if self.active_thread_id().as_deref() == Some(thread_id.as_str()) {
+                    self.thread_items.extend(items);
+                }
+            }
+            Update::Response { .. } => {}
             Update::Shell(items) => {
                 if let Err(error) = self.store.apply_items(&items) {
                     self.error = Some(format!("{error:?}").into());
@@ -109,8 +124,25 @@ impl Workspace {
         cx.notify();
     }
 
+    fn active_thread_id(&self) -> Option<SharedString> {
+        let key = self.active.as_ref()?;
+        self.sidebar
+            .sections
+            .iter()
+            .flat_map(|section| section.rows.iter())
+            .find(|row| &row.key == key)
+            .map(|row| row.thread_id.clone())
+    }
+
     pub fn select(&mut self, key: SharedString, cx: &mut Context<Self>) {
+        if self.active.as_ref() == Some(&key) {
+            return;
+        }
         self.active = Some(key);
+        self.thread_items.clear();
+        if let (Some(commands), Some(thread_id)) = (&self.commands, self.active_thread_id()) {
+            let _ = commands.send(Command::OpenThread(thread_id.to_string()));
+        }
         self.refresh();
         cx.notify();
     }

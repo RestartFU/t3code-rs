@@ -7,6 +7,7 @@ use t3_auth::desktop_bootstrap;
 use t3_client_core::connection::{ClientInfo, Environment, Status, Supervisor};
 use t3_client_core::dpop::ProofKey;
 use t3_client_core::local::{now_ms, LocalBackend};
+use t3_client_core::resume::advance;
 use t3_client_core::rpc::StreamEvent;
 
 #[tokio::main]
@@ -112,6 +113,7 @@ async fn reconnect(args: &[String]) -> Result<()> {
     let supervisor = Supervisor::start(environment);
     let mut status = supervisor.status.clone();
     let mut session = supervisor.session.clone();
+    let mut shell_sequence: Option<u64> = None;
     for round in 0..rounds {
         if round == 1 {
             if let Some(pid) = stall_pid {
@@ -134,15 +136,21 @@ async fn reconnect(args: &[String]) -> Result<()> {
             .borrow_and_update()
             .clone()
             .context("connected without a session")?;
-        let mut shell = current.subscribe(
-            "orchestration.subscribeShell",
-            json!({ "requestCompletionMarker": true }),
-        )?;
+        let mut input = json!({ "requestCompletionMarker": true });
+        if let Some(after) = shell_sequence {
+            input["afterSequence"] = after.into();
+        }
+        let mut shell = current.subscribe("orchestration.subscribeShell", input)?;
         let mut shell_items = 0usize;
+        let mut shell_snapshot = false;
         let shell_ready = loop {
             match shell.events.recv().await {
                 Some(StreamEvent::Items(items)) => {
                     shell_items += items.len();
+                    shell_snapshot |= items
+                        .iter()
+                        .any(|item| item.get("kind").and_then(Value::as_str) == Some("snapshot"));
+                    shell_sequence = advance(shell_sequence, &items);
                     if items.iter().any(|item| {
                         item.get("kind").and_then(Value::as_str) == Some("synchronized")
                     }) {
@@ -166,6 +174,7 @@ async fn reconnect(args: &[String]) -> Result<()> {
                 "readyMs": timings.ready.as_secs_f64() * 1000.0,
                 "shellSynchronizedMs": shell_ready.as_secs_f64() * 1000.0,
                 "shellItems": shell_items,
+                "shellSnapshot": shell_snapshot,
                 "probe": probe.get("serverTime").is_some(),
             })
         );

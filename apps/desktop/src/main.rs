@@ -27,7 +27,10 @@ fn main() -> anyhow::Result<()> {
         .run(move |cx: &mut App| {
             load_fonts(cx).expect("bundled fonts load");
             cx.set_global(Theme::dark());
-            let mut updates = backend::spawn(target);
+            let backend::Handle {
+                mut updates,
+                commands,
+            } = backend::spawn(target);
             let bounds = Bounds::centered(None, size(px(1100.), px(780.)), cx);
             cx.open_window(
                 WindowOptions {
@@ -56,7 +59,9 @@ fn main() -> anyhow::Result<()> {
                             }
                         })
                         .detach();
-                        Workspace::new(SidebarModel::default())
+                        let mut workspace = Workspace::new(SidebarModel::default());
+                        workspace.commands = Some(commands);
+                        workspace
                     })
                 },
             )

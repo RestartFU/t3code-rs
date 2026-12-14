@@ -43,6 +43,7 @@ impl SectionKind {
 #[derive(Clone, Debug)]
 pub struct SidebarRow {
     pub key: SharedString,
+    pub thread_id: SharedString,
     pub title: SharedString,
     pub project_name: SharedString,
     pub environment: Option<SharedString>,
