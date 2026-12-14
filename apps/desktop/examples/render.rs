@@ -6,18 +6,25 @@ use serde_json::Value;
 
 use t3_desktop::assets::{load_fonts, Assets};
 use t3_desktop::model::{ConnectionState, EnvironmentInfo, SidebarModel};
+use t3_desktop::text::DevicePixelAdvances;
 use t3_desktop::theme::Theme;
 use t3_desktop::workspace::{now_ms, Workspace};
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (shell, out, theme, environment, select) = match args.as_slice() {
-        [shell, out, theme, environment] => (shell, out, theme, environment, None),
-        [shell, out, theme, environment, select] => {
-            (shell, out, theme, environment, Some(select.clone()))
+    let (shell, out, theme, environment, config, select) = match args.as_slice() {
+        [shell, out, theme, environment, config] => {
+            (shell, out, theme, environment, config, None)
         }
-        _ => bail!("render <shell.json> <out.png> <dark|light> <descriptor.json> [thread title]"),
+        [shell, out, theme, environment, config, select] => {
+            (shell, out, theme, environment, config, Some(select.clone()))
+        }
+        _ => bail!(
+            "render <shell.json> <out.png> <dark|light> <descriptor.json> <config.json> [thread title]"
+        ),
     };
+    let config: Value = serde_json::from_slice(&std::fs::read(config)?)?;
+    let config = Arc::new(config.get("config").cloned().unwrap_or(config));
     let descriptor: Value = serde_json::from_slice(&std::fs::read(environment)?)?;
     let environment = EnvironmentInfo {
         id: descriptor["environmentId"]
@@ -35,8 +42,10 @@ fn main() -> Result<()> {
     } else {
         Theme::dark()
     };
-    let text_system =
-        Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Inter"));
+    let text_system = Arc::new(DevicePixelAdvances::new(
+        Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Inter")),
+        2.0,
+    ));
     let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(Assets), || {
         gpui_platform::current_headless_renderer()
     });
@@ -51,6 +60,7 @@ fn main() -> Result<()> {
             workspace.clock = now_ms;
             workspace.connection = ConnectionState::Connected;
             workspace.environment = Some(environment);
+            workspace.server_config = Some(config);
             workspace.store.begin_subscription(None);
             workspace.store.apply_items(&items).expect("shell items");
             workspace.refresh();

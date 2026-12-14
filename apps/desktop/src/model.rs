@@ -115,6 +115,8 @@ pub struct ThreadView {
     pub model_label: SharedString,
     pub model_unavailable: bool,
     pub provider: SharedString,
+    pub banner: Option<t3_provider_model::ProviderStatusBanner>,
+    pub banner_dismissal_key: Option<String>,
     pub runtime_mode: SharedString,
     pub branch: Option<SharedString>,
 }

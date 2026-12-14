@@ -41,6 +41,7 @@ pub enum Update {
         after: Option<u64>,
     },
     Shell(Vec<Value>),
+    Config(Arc<Value>),
     Thread {
         thread_id: String,
         projection: Option<Arc<ThreadProjection>>,
@@ -102,6 +103,27 @@ async fn forward_status(
             Status::Waiting { attempt, error, .. } => Update::Waiting { attempt, error },
         };
         if updates.send(update).is_err() || status.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn forward_config(
+    mut config: watch::Receiver<Option<Value>>,
+    updates: mpsc::UnboundedSender<Update>,
+) {
+    loop {
+        let current = config
+            .borrow_and_update()
+            .as_ref()
+            .and_then(|event| event.get("config"))
+            .cloned();
+        if let Some(current) = current {
+            if updates.send(Update::Config(Arc::new(current))).is_err() {
+                return;
+            }
+        }
+        if config.changed().await.is_err() {
             return;
         }
     }
@@ -296,6 +318,7 @@ pub fn spawn(target: Target) -> Handle {
                 });
                 let supervisor = Supervisor::start(environment);
                 tokio::spawn(forward_status(supervisor.status.clone(), updates.clone()));
+                tokio::spawn(forward_config(supervisor.config.clone(), updates.clone()));
                 Follower {
                     updates,
                     shell_sequence: None,

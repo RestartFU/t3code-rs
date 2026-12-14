@@ -44,6 +44,7 @@ crates/
   t3-client-core    connection, auth, sync and state shared by the desktop and mobile apps
   t3-shell-model    the sidebar's thread list: grouping, status, shelves and sorting
   t3-thread-model   a thread's stream, history and timeline rows, and the commands it sends
+  t3-provider-model provider status banners and the composer's model picker trigger
   t3-cli            `t3code-client`, a command line client over t3-client-core
 apps/
   desktop           GPUI app: sidebar, timeline, composer; starts its own daemon

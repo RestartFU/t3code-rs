@@ -32,6 +32,10 @@ pub struct Theme {
     pub sidebar_icon: Hsla,
     pub main_foreground: Hsla,
     pub send_idle: Hsla,
+    pub warning: Hsla,
+    pub warning_foreground: Hsla,
+    pub error: Hsla,
+    pub error_foreground: Hsla,
     pub status: StatusColors,
 }
 
@@ -97,6 +101,10 @@ impl Theme {
             sidebar_icon: rgb(0x8b8b8b).into(),
             main_foreground: rgb(0xf5f5f5).into(),
             send_idle: rgba(0xf7f7f71f).into(),
+            warning: rgb(0xfe9a00).into(),
+            warning_foreground: rgb(0xffb900).into(),
+            error: rgb(0xfb414a).into(),
+            error_foreground: rgb(0xff6467).into(),
             status: StatusColors {
                 working: alpha(0x7dd3fc, 0.8),
                 approval: alpha(0xfcd34d, 0.9),
@@ -134,6 +142,10 @@ impl Theme {
             sidebar_icon: rgb(0x85868e).into(),
             main_foreground: rgb(0x262626).into(),
             send_idle: rgba(0x1919191f).into(),
+            warning: rgb(0xfe9a00).into(),
+            warning_foreground: rgb(0xbb4d00).into(),
+            error: rgb(0xfb2c36).into(),
+            error_foreground: rgb(0xc10007).into(),
             status: StatusColors {
                 working: rgb(0x0284c7).into(),
                 approval: rgb(0xd97706).into(),
@@ -181,3 +193,15 @@ impl Theme {
 }
 
 impl gpui::Global for Theme {}
+
+pub trait TextScale: gpui::Styled + Sized {
+    fn text_xs_lh(self) -> Self {
+        self.text_size(px(12.)).line_height(px(16.))
+    }
+
+    fn text_sm_lh(self) -> Self {
+        self.text_size(px(14.)).line_height(px(20.))
+    }
+}
+
+impl<T: gpui::Styled> TextScale for T {}

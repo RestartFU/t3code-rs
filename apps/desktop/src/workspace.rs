@@ -1,6 +1,11 @@
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, Context, Entity, SharedString, Window};
+use t3_provider_model::{
+    derive_composer_provider_view, get_provider_status_dismissal_key, provider_status_banner,
+    ComposerContext, ComposerModelControl, ComposerThread, DismissedProviderStatusBanners,
+    ModelSelection,
+};
 use t3_shell_model::store::ShellStore;
 use t3_thread_model::projection::ThreadProjection;
 use t3_thread_model::{
@@ -32,6 +37,8 @@ pub struct Workspace {
     pub projection: Option<Arc<ThreadProjection>>,
     pub timeline_ui: TimelineUiState,
     pub editor: Option<Entity<Editor>>,
+    pub server_config: Option<Arc<serde_json::Value>>,
+    pub dismissed_banners: DismissedProviderStatusBanners,
     next_request: u64,
 }
 
@@ -50,6 +57,13 @@ pub fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as i64)
         .unwrap_or(0)
+}
+
+fn model_selection(value: &serde_json::Value) -> Option<ModelSelection> {
+    Some(ModelSelection::new(
+        value["instanceId"].as_str()?,
+        value["model"].as_str()?,
+    ))
 }
 
 pub const DEFAULT_RUNTIME_MODE: &str = "full-access";
@@ -81,6 +95,8 @@ impl Workspace {
             projection: None,
             timeline_ui: TimelineUiState::default(),
             editor: None,
+            server_config: None,
+            dismissed_banners: DismissedProviderStatusBanners::default(),
             next_request: 0,
         }
     }
@@ -158,6 +174,90 @@ impl Workspace {
                 })
         });
         self.refresh_timeline();
+        self.refresh_provider();
+    }
+
+    pub fn refresh_provider(&mut self) {
+        let Some(thread_id) = self.active_thread_id() else {
+            return;
+        };
+        let Some(shell) = self
+            .store
+            .threads()
+            .iter()
+            .find(|thread| thread.id == thread_id.as_ref())
+        else {
+            return;
+        };
+        let null = serde_json::Value::Null;
+        let config = self.server_config.as_deref().unwrap_or(&null);
+        let providers = config["providers"].as_array().map(Vec::as_slice);
+        let project_default = self
+            .store
+            .projects()
+            .iter()
+            .find(|project| project.id == shell.project_id)
+            .and_then(|project| project.raw.get("defaultModelSelection"))
+            .and_then(model_selection);
+        let runtime = shell
+            .raw
+            .get("runtime")
+            .filter(|runtime| !runtime.is_null());
+        let composer_thread = ComposerThread {
+            model_selection: Some(ModelSelection::new(
+                shell.model_selection.instance_id.clone(),
+                shell.model_selection.model.clone(),
+            )),
+            started: shell.latest_run_id.is_some() || shell.item_count > 0 || runtime.is_some(),
+            runtime_provider_instance_id: runtime
+                .and_then(|runtime| runtime["providerInstanceId"].as_str())
+                .map(str::to_owned),
+            runtime_provider_name: runtime
+                .and_then(|runtime| runtime["providerName"].as_str())
+                .map(str::to_owned),
+            supports_provider_handoff: false,
+        };
+        let view = derive_composer_provider_view(ComposerContext {
+            providers,
+            settings: &config["settings"],
+            project_id: Some(&shell.project_id),
+            project_default_model_selection: project_default.as_ref(),
+            thread: Some(&composer_thread),
+        });
+        let environment = self.environment.as_ref();
+        let status = view.active_provider_status.as_ref();
+        let dismissal_key =
+            get_provider_status_dismissal_key(environment.map(|env| env.id.as_str()), status);
+        let Some(thread) = self.thread.as_mut() else {
+            return;
+        };
+        if let ComposerModelControl::Picker(trigger) = &view.control {
+            thread.model_label = trigger.title.clone().into();
+            thread.model_unavailable = trigger.show_unavailable_badge;
+            if let Some(provider) = &trigger.provider {
+                thread.provider = provider.driver_kind.clone().into();
+            }
+        }
+        thread.banner = if self
+            .dismissed_banners
+            .is_dismissed(dismissal_key.as_deref())
+        {
+            None
+        } else {
+            provider_status_banner(status, environment.map(|env| env.label.as_str()), true)
+        };
+        thread.banner_dismissal_key = dismissal_key;
+    }
+
+    pub fn dismiss_banner(&mut self, cx: &mut Context<Self>) {
+        let key = self
+            .thread
+            .as_ref()
+            .and_then(|thread| thread.banner_dismissal_key.clone());
+        if self.dismissed_banners.dismiss(key.as_deref()) {
+            self.refresh();
+            cx.notify();
+        }
     }
 
     pub fn refresh_timeline(&mut self) {
@@ -170,9 +270,6 @@ impl Workspace {
             .as_str()
             .or_else(|| projection.thread["workspaceRoot"].as_str());
         thread.entries = timeline::entries(&view.rows, workspace_root);
-        if let Some(model) = projection.thread["modelSelection"]["model"].as_str() {
-            thread.model_label = model.to_owned().into();
-        }
         if let Some(mode) = projection.thread["runtimeMode"].as_str() {
             thread.runtime_mode = mode.to_owned().into();
         }
@@ -214,6 +311,10 @@ impl Workspace {
                 }
             }
             Update::Response { .. } => {}
+            Update::Config(config) => {
+                self.server_config = Some(config);
+                self.refresh();
+            }
             Update::Shell(items) => {
                 if let Err(error) = self.store.apply_items(&items) {
                     self.error = Some(format!("{error:?}").into());
@@ -260,7 +361,8 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::text::set_scale(window.scale_factor());
         let theme = cx.global::<Theme>().clone();
         let can_send = self
             .editor
@@ -285,6 +387,7 @@ impl Render for Workspace {
                 &self.connection,
                 self.editor.clone(),
                 can_send,
+                std::rc::Rc::new(cx.listener(|this, _, _, cx| this.dismiss_banner(cx))),
                 &theme,
             ))
     }

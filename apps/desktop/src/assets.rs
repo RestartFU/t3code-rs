@@ -84,6 +84,7 @@ icons! {
     GitPullRequestDraft => "git-pull-request-draft",
     GitPullRequestClosed => "git-pull-request-closed",
     GitMerge => "git-merge",
+    Info => "info",
     X => "x",
 }
 
@@ -100,6 +101,9 @@ impl AssetSource for Assets {
         if let Some(text) = crate::monogram::text_from_path(path) {
             return Ok(crate::monogram::svg(&text).map(|svg| Cow::Owned(svg.into_bytes())));
         }
+        if path == GRAIN_PATH {
+            return Ok(Some(Cow::Borrowed(GRAIN)));
+        }
         Ok(Icon::bytes(path).map(Cow::Borrowed))
     }
 
@@ -112,6 +116,9 @@ impl AssetSource for Assets {
             .collect())
     }
 }
+
+pub const GRAIN_PATH: &str = "surface/grain.png";
+const GRAIN: &[u8] = include_bytes!("../assets/surface/grain.png");
 
 pub const FONTS: &[&[u8]] = &[
     include_bytes!("../assets/fonts/Inter-Regular.ttf"),

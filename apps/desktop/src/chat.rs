@@ -1,13 +1,17 @@
 use gpui::{
-    div, prelude::*, px, relative, AnyElement, Div, Entity, FontWeight, Hsla, SharedString,
+    div, prelude::*, px, relative, AnyElement, App, ClickEvent, Div, Entity, FontWeight, Hsla,
+    SharedString, Window,
 };
+use t3_provider_model::{BannerVariant, ProviderStatusBanner};
 
 use crate::assets::Icon;
 use crate::editor::Editor;
 use crate::model::{ConnectionState, ThreadView, TimelineEntry};
 use crate::sidebar;
-use crate::theme::{Appearance, Theme, HEADER_HEIGHT, LANE_WIDTH, MONO_FONT};
+use crate::theme::{Appearance, TextScale, Theme, HEADER_HEIGHT, LANE_WIDTH, MONO_FONT};
 use crate::workspace::{runtime_mode_label, DEFAULT_RUNTIME_MODE};
+
+pub type Dismiss = std::rc::Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 pub const COMPOSER_PLACEHOLDER: &str = "Ask anything. @ files, $ skills, / commands";
 
@@ -17,7 +21,7 @@ fn header(thread: Option<&ThreadView>, connection: &ConnectionState, theme: &The
             .flex()
             .items_center()
             .min_w_0()
-            .text_size(px(14.))
+            .text_sm_lh()
             .font_weight(FontWeight::MEDIUM)
             .child(sidebar::project_badge(
                 &thread.project_monogram,
@@ -60,13 +64,13 @@ fn header(thread: Option<&ThreadView>, connection: &ConnectionState, theme: &The
         .items_center()
         .h(HEADER_HEIGHT)
         .pl(px(20.))
-        .pr(px(12.))
+        .pr(px(13.))
         .gap(px(4.))
         .child(crumbs)
         .child(div().flex_1())
         .children(connection_label.map(|label| {
             div()
-                .text_size(px(12.))
+                .text_xs_lh()
                 .text_color(theme.muted_foreground)
                 .child(label)
         }))
@@ -126,14 +130,14 @@ fn entry(entry: &TimelineEntry, theme: &Theme) -> AnyElement {
                         .rounded(px(16.))
                         .bg(theme.message_surface)
                         .p(px(12.))
-                        .text_size(px(14.))
+                        .text_sm_lh()
                         .line_height(px(22.))
                         .text_color(theme.foreground)
                         .child(text.clone()),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_xs_lh()
                         .text_color(theme.muted_foreground)
                         .child(time.clone()),
                 ),
@@ -142,7 +146,7 @@ fn entry(entry: &TimelineEntry, theme: &Theme) -> AnyElement {
         .into_any_element(),
         TimelineEntry::Assistant { text } => lane(
             div()
-                .text_size(px(14.))
+                .text_sm_lh()
                 .line_height(px(22.75))
                 .text_color(Theme::with_alpha(theme.foreground, 0.9))
                 .child(text.clone()),
@@ -174,7 +178,7 @@ fn entry(entry: &TimelineEntry, theme: &Theme) -> AnyElement {
                         .min_w_0()
                         .truncate()
                         .font_family(MONO_FONT)
-                        .text_size(px(12.))
+                        .text_xs_lh()
                         .text_color(theme.muted_foreground)
                         .child(detail)
                 })),
@@ -225,7 +229,7 @@ fn pill(label: SharedString, theme: &Theme) -> Div {
         .h(px(28.))
         .px(px(8.))
         .rounded_md()
-        .text_size(px(12.))
+        .text_xs_lh()
         .text_color(theme.muted_foreground)
         .child(label)
         .child(
@@ -274,7 +278,7 @@ fn model_picker(thread: Option<&ThreadView>, theme: &Theme) -> Div {
         .h(px(28.))
         .px(px(9.))
         .rounded(px(8.))
-        .text_size(px(14.))
+        .text_sm_lh()
         .font_weight(FontWeight::MEDIUM)
         .text_color(Theme::with_alpha(theme.foreground, 0.8))
         .child(
@@ -311,7 +315,7 @@ fn composer(
                 .pb(px(6.))
                 .min_h(px(70.))
                 .max_h(px(320.))
-                .text_size(px(14.))
+                .text_sm_lh()
                 .line_height(px(22.))
                 .text_color(theme.muted_foreground)
                 .map(|field| match editor {
@@ -371,7 +375,7 @@ fn composer(
                 .gap(px(6.))
                 .px(px(8.))
                 .pt(px(6.))
-                .text_size(px(12.))
+                .text_xs_lh()
                 .text_color(theme.muted_foreground)
                 .child(Icon::GitBranch.render(px(12.)).text_color(theme.icon_muted))
                 .child(branch)
@@ -439,13 +443,155 @@ fn no_messages(theme: &Theme) -> Div {
         )
 }
 
+fn banner_button(label: String, theme: &Theme) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(24.))
+        .px(px(7.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(theme.primary)
+        .bg(theme.primary)
+        .text_xs_lh()
+        .line_height(px(16.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.primary_foreground)
+        .cursor_pointer()
+        .child(label)
+}
+
+fn banner(banner: &ProviderStatusBanner, on_dismiss: Dismiss, theme: &Theme) -> Div {
+    let (title, body, tint, title_color, body_color) = match banner {
+        ProviderStatusBanner::Setup {
+            title,
+            description,
+            button,
+            ..
+        } => (
+            title.clone(),
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.))
+                .child(description.clone())
+                .child(banner_button(button.clone(), theme)),
+            None,
+            theme.foreground,
+            theme.muted_foreground,
+        ),
+        ProviderStatusBanner::Status {
+            variant,
+            title,
+            message,
+            refresh_label,
+            ..
+        } => {
+            let (tint, foreground) = match variant {
+                BannerVariant::Warning => (theme.warning, theme.warning_foreground),
+                BannerVariant::Error => (theme.error, theme.error_foreground),
+            };
+            (
+                title.clone(),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(message.clone())
+                    .child(
+                        div().flex().justify_end().child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .h(px(24.))
+                                .px(px(7.))
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(theme.input)
+                                .text_xs_lh()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.foreground)
+                                .child(refresh_label.clone()),
+                        ),
+                    ),
+                Some(tint),
+                foreground,
+                Theme::with_alpha(foreground, 0.8),
+            )
+        }
+    };
+    let background = Theme::with_alpha(theme.background, 0.8);
+    let row = div()
+        .flex()
+        .gap(px(8.))
+        .items_start()
+        .min_h(px(24.))
+        .pt(px(2.))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .w(px(16.))
+                .h(px(20.))
+                .child(
+                    Icon::Info
+                        .render(px(16.))
+                        .text_color(tint.unwrap_or(theme.muted_foreground)),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .min_w_0()
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(title_color)
+                        .child(title),
+                )
+                .child(body.text_color(body_color)),
+        )
+        .child(
+            div().flex().flex_none().items_center().h(px(20.)).child(
+                div()
+                    .id("dismiss-banner")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(24.))
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.accent))
+                    .on_click(move |event, window, cx| on_dismiss(event, window, cx))
+                    .child(Icon::X.render(px(14.)).text_color(theme.muted_foreground)),
+            ),
+        );
+    div()
+        .px(px(14.))
+        .py(px(12.))
+        .rounded(px(12.))
+        .border_1()
+        .border_color(tint.map_or(theme.border, |tint| Theme::with_alpha(tint, 0.32)))
+        .bg(background)
+        .text_sm_lh()
+        .line_height(px(20.))
+        .child(row)
+}
+
 fn empty_state(theme: &Theme) -> Div {
     div()
         .flex()
         .flex_1()
         .items_center()
         .justify_center()
-        .text_size(px(14.))
+        .text_sm_lh()
         .text_color(theme.muted_foreground)
         .child("Select a thread or start a new one")
 }
@@ -455,8 +601,23 @@ pub fn render(
     connection: &ConnectionState,
     editor: Option<Entity<Editor>>,
     can_send: bool,
+    on_dismiss: Dismiss,
     theme: &Theme,
 ) -> Div {
+    let lane = thread
+        .and_then(|thread| thread.banner.as_ref())
+        .map(|item| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .px(px(16.))
+                .pt(px(12.))
+                .child(banner(item, on_dismiss, theme))
+        });
     let body = match thread {
         Some(thread) if thread.entries.is_empty() => no_messages(theme).into_any_element(),
         Some(thread) => div()
@@ -479,6 +640,15 @@ pub fn render(
         .h_full()
         .bg(theme.background)
         .child(header(thread, connection, theme))
-        .child(body)
-        .child(composer(thread, editor, can_send, theme))
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(body)
+                .child(composer(thread, editor, can_send, theme))
+                .children(lane),
+        )
 }

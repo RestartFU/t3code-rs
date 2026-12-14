@@ -4,8 +4,11 @@ pub mod chat;
 pub mod editor;
 pub mod model;
 pub mod monogram;
+#[cfg(target_os = "linux")]
+pub mod platform;
 pub mod projection;
 pub mod sidebar;
+pub mod text;
 pub mod theme;
 pub mod timeline;
 pub mod workspace;

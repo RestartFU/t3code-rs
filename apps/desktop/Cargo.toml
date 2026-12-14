@@ -16,6 +16,9 @@ t3-auth.workspace = true
 t3-client-core = { path = "../../crates/t3-client-core" }
 t3-shell-model = { path = "../../crates/t3-shell-model" }
 t3-thread-model = { path = "../../crates/t3-thread-model" }
+t3-provider-model = { path = "../../crates/t3-provider-model" }
+futures = "0.3"
+smallvec = "1"
 libc = "0.2"
 ttf-parser = "0.25"
 tokio.workspace = true

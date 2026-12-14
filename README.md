@@ -18,6 +18,7 @@ behind that, the architecture and the order of work.
 | `t3code-daemon` | Runs the upstream server behind a Rust front; serves the whole reconnect handshake in Rust |
 | Shared client core (`t3-client-core`) | Pairs (bearer, DPoP, desktop bootstrap), connects, follows the server config and shell, and resumes streams from their last sequence; reconnects in 15–40 ms. `t3code-client` drives it |
 | Shell and thread models (`t3-shell-model`, `t3-thread-model`) | Upstream's sidebar grouping, status pills and shelves, and its thread stream, history merge and timeline rows, ported with their tests |
+| Provider model (`t3-provider-model`) | Upstream's provider status banner and composer model picker trigger, checked against a captured 0.1.16 server config |
 | Desktop (GPUI) | Launches the daemon itself, shows the sidebar and the thread timeline, and sends messages. Settings, terminal, diffs and the right panel are next |
 | Mobile (SwiftUI and Compose over the Rust core) | Planned |
 

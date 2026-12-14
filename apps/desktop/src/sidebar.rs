@@ -1,10 +1,13 @@
 use gpui::{
-    div, prelude::*, px, svg, AnyElement, Context, Div, FontWeight, Hsla, SharedString, Stateful,
+    div, img, prelude::*, px, svg, AnyElement, Context, Div, FontWeight, Hsla, SharedString,
+    Stateful,
 };
 
 use crate::assets::Icon;
 use crate::model::{SidebarModel, SidebarRow, SidebarSection, ThreadStatusIcon, ThreadStatusTone};
-use crate::theme::{Appearance, Theme, CARD_HEIGHT, HEADER_HEIGHT, MONO_FONT, SLIM_HEIGHT};
+use crate::theme::{
+    Appearance, TextScale, Theme, CARD_HEIGHT, HEADER_HEIGHT, MONO_FONT, SLIM_HEIGHT,
+};
 use crate::workspace::Workspace;
 
 pub fn tone_color(theme: &Theme, tone: ThreadStatusTone) -> Hsla {
@@ -69,8 +72,8 @@ fn header(theme: &Theme) -> Div {
         ))
         .child(
             div()
-                .text_size(px(15.))
-                .font_weight(FontWeight::SEMIBOLD)
+                .text_sm_lh()
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.sidebar_foreground)
                 .child("t3code-rs"),
         )
@@ -83,8 +86,8 @@ fn search_row(theme: &Theme) -> Div {
         .items_center()
         .h(px(32.))
         .mx(px(8.))
-        .mt(px(9.))
-        .mb(px(7.))
+        .mt(px(8.))
+        .mb(px(7.5))
         .pl(px(8.))
         .child(
             div()
@@ -95,7 +98,7 @@ fn search_row(theme: &Theme) -> Div {
                 .gap(px(8.))
                 .h_full()
                 .cursor_pointer()
-                .text_size(px(14.))
+                .text_sm_lh()
                 .text_color(theme.sidebar_muted)
                 .child(Icon::Search.render(px(16.)).text_color(theme.sidebar_icon))
                 .child("Search"),
@@ -174,7 +177,7 @@ fn time_or_status(row: &SidebarRow, theme: &Theme) -> AnyElement {
                 .flex_none()
                 .items_center()
                 .gap(px(4.))
-                .text_size(px(12.))
+                .text_xs_lh()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color)
                 .child(status_icon(status.icon).render(px(14.)).text_color(color))
@@ -183,7 +186,7 @@ fn time_or_status(row: &SidebarRow, theme: &Theme) -> AnyElement {
         }
         None => div()
             .flex_none()
-            .text_size(px(12.))
+            .text_xs_lh()
             .text_color(theme.secondary_label)
             .child(row.time.clone())
             .into_any_element(),
@@ -244,7 +247,7 @@ fn card_row(row: &SidebarRow, active: bool, theme: &Theme) -> Stateful<Div> {
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(12.))
+                .text_xs_lh()
                 .text_color(theme.secondary_label)
                 .child(row.project_name.clone()),
         )
@@ -260,7 +263,7 @@ fn card_row(row: &SidebarRow, active: bool, theme: &Theme) -> Stateful<Div> {
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(14.))
+                .text_sm_lh()
                 .font_weight(weight)
                 .text_color(title_color(row, theme))
                 .child(row.title.clone()),
@@ -272,7 +275,7 @@ fn card_row(row: &SidebarRow, active: bool, theme: &Theme) -> Stateful<Div> {
         .h(px(16.))
         .gap(px(6.))
         .min_w_0()
-        .text_size(px(12.))
+        .text_xs_lh()
         .text_color(theme.secondary_label);
     if let Some(environment) = &row.environment {
         bottom = bottom.child(
@@ -362,7 +365,7 @@ fn slim_row(row: &SidebarRow, active: bool, theme: &Theme) -> Stateful<Div> {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(14.))
+                    .text_sm_lh()
                     .text_color(title_color)
                     .child(row.title.clone()),
             )
@@ -396,7 +399,7 @@ fn shelf_header(
         .rounded_md()
         .cursor_pointer()
         .hover(|style| style.bg(theme.row_hover))
-        .text_size(px(12.))
+        .text_xs_lh()
         .text_color(theme.sidebar_muted)
         .child(
             div()
@@ -448,6 +451,21 @@ fn section_rows(
         );
     }
     out
+}
+
+const GRAIN_TILE: f32 = 256.;
+
+fn grain() -> Div {
+    let tiles = (0..8).flat_map(|row| {
+        (0..3).map(move |column| {
+            img(crate::assets::GRAIN_PATH)
+                .absolute()
+                .left(px(column as f32 * GRAIN_TILE))
+                .top(px(row as f32 * GRAIN_TILE))
+                .size(px(GRAIN_TILE))
+        })
+    });
+    div().absolute().inset_0().children(tiles)
 }
 
 fn footer(theme: &Theme) -> Div {
@@ -507,12 +525,15 @@ pub fn render(
         })
         .collect();
     div()
+        .relative()
+        .overflow_hidden()
         .flex()
         .flex_col()
         .flex_none()
         .w(width)
         .h_full()
         .bg(theme.sidebar)
+        .child(grain())
         .border_r_1()
         .border_color(theme.sidebar_border)
         .child(header(theme))

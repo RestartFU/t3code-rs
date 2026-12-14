@@ -35,9 +35,10 @@ credential() {
 
 curl -fs http://127.0.0.1:3903/.well-known/t3/environment >"$out/environment.json"
 "$root/target/release/t3code-client" seed http://127.0.0.1:3903 "$(credential)" "$work/workspaces" "$out/shell.json"
+"$root/target/release/t3code-client" config http://127.0.0.1:3903 "$(credential)" "$out/config.json"
 cp "$root/tests/visual/shoot.mjs" "$work/"
 node "$work/shoot.mjs" http://127.0.0.1:3903 "$(credential)" "$out/shell.json" "$out" "$title" || { tail -40 "$work/server.log"; exit 1; }
 for scheme in dark light; do
-  "$root/target/release/examples/render" "$out/shell.json" "$out/desktop-$scheme.png" "$scheme" "$out/environment.json" "$title"
+  "$root/target/release/examples/render" "$out/shell.json" "$out/desktop-$scheme.png" "$scheme" "$out/environment.json" "$out/config.json" "$title"
 done
 ls -l "$out"

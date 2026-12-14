@@ -21,7 +21,7 @@ const findThread = (value) => {
 
 const thread = findThread(JSON.parse(readFileSync(shellPath, "utf8")));
 const descriptor = await (await fetch(new URL("/.well-known/t3/environment", base))).json();
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ["--force-device-scale-factor=2"] });
 const context = await browser.newContext({
   viewport: { width: 1100, height: 780 },
   deviceScaleFactor: 2,
@@ -106,4 +106,12 @@ for (const scheme of ["dark", "light"]) {
   });
   writeFileSync(`${outDir}/upstream-${scheme}.json`, JSON.stringify(dump, null, 1));
 }
+const grain = await context.newPage();
+const grainVar = await page.evaluate(() =>
+  getComputedStyle(document.documentElement).getPropertyValue("--surface-grain").trim(),
+);
+await grain.setContent(
+  `<html style="background:transparent"><body style="margin:0;background:transparent"><div id="tile" style="width:256px;height:256px;background-image:${grainVar.replaceAll('"', "&quot;")};background-size:256px 256px"></div></body></html>`,
+);
+await grain.locator("#tile").screenshot({ path: `${outDir}/grain.png`, omitBackground: true });
 await browser.close();
