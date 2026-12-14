@@ -15,7 +15,7 @@ behind that, the architecture and the order of work.
 
 | Part | State |
 | --- | --- |
-| `t3code-daemon` | Runs the upstream server behind a Rust front and passes the end-to-end checks below |
+| `t3code-daemon` | Runs the upstream server behind a Rust front; serves the whole reconnect handshake in Rust |
 | Shared client core | Planned |
 | Desktop (GPUI) | Planned |
 | Mobile (SwiftUI and Compose over the Rust core) | Planned |
@@ -38,12 +38,39 @@ ever inserted inside a split frame. When Node's event loop stalls, the client th
 socket instead of timing out and backing off. The front compresses with permessage-deflate on
 the client side. That work used to run on Node's event loop.
 
-Measured against the real upstream 0.1.16 server with a 15 s event-loop stall injected:
+### Reconnecting without Node
+
+A client reconnects in four steps: it checks `/.well-known/t3/environment` (2.5 s timeout), mints a
+ticket at `POST /api/auth/websocket-ticket[/rpc|/media]`, opens `/ws`, and waits for its first
+server config. Once the socket is open the client allows 75 s for that config, so a stall only hurts
+while the first three steps wait on Node. The front now answers all three itself:
+
+- **Tickets.** Bearer and DPoP sessions are verified like `SessionStore.verify`, against the same
+  signing key (`secrets/server-signing-key.bin`) and `auth_sessions` rows. DPoP proofs are checked
+  like `verifyDpopProof` and consumed through the same replay marker files, so a proof Rust accepts
+  cannot be replayed against Node. The ticket is signed exactly as Node signs it.
+- **Socket.** A `/ws` upgrade with a ticket that verifies is accepted at once. The upgrade is replayed
+  to Node in the background and frames wait in the front until Node takes the socket.
+- **Descriptor.** Served from Node's last answer if Node has not answered within 300 ms. Node itself
+  falls back to its last values after 1 s.
+
+The front answers only when it has proved that Node would give the same answer, with enough time
+left that Node still agrees when it catches up. Every other case goes to Node unchanged, including
+every error, cookie and dev-token request it cannot prove and the first request after a start.
+Response headers are copied from Node's own last answer to the same kind of request. The preload
+tells the front where Node keeps its state by reporting the directory of the `statev2.sqlite` it
+opens.
+
+Measured against the real upstream 0.1.16 server with a 15 s event-loop stall injected
+(`tests/e2e`):
 
 | | Through the daemon | Direct to Node |
 | --- | --- | --- |
-| RPC ping while Node is stalled | 1.2 ms | 18.6 s |
-| Bad ticket | same 401 body | same 401 body |
+| RPC ping while Node is stalled | 1–6 ms | 18.6–20.8 s |
+| Whole reconnect (descriptor, ticket, socket), bearer and DPoP | done 511 ms after the stall began | waits out the stall |
+| Ticket while Node is stalled | 1.2 ms (bearer), 4.3 ms (DPoP) | waits out the stall |
+| Ticket, upgrade and descriptor headers | same as Node | |
+| Bad ticket, replayed DPoP proof, revoked session | same status and body | |
 | `server.probe`, `server.getConfig` | same | same |
 
 ```sh

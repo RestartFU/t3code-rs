@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpSocket, UnixStream};
 
+use crate::state::Shared;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ListenRequest {
@@ -34,15 +36,38 @@ enum ListenReply {
     },
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StateDirNotice {
+    state_dir: PathBuf,
+}
+
 pub async fn serve(handoff: StdUnixStream, socket_path: PathBuf) -> Result<()> {
     handoff.set_nonblocking(true)?;
     let stream = UnixStream::from_std(handoff)?;
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
-    let Some(line) = lines.next_line().await? else {
-        return Ok(());
+    let shared = Arc::new(Shared::new());
+    let request: ListenRequest = loop {
+        let Some(line) = lines.next_line().await? else {
+            return Ok(());
+        };
+        if let Ok(notice) = serde_json::from_str::<StateDirNotice>(&line) {
+            shared.set_state_dir(notice.state_dir);
+            continue;
+        }
+        break serde_json::from_str(&line)?;
     };
-    let request: ListenRequest = serde_json::from_str(&line)?;
+    {
+        let shared = shared.clone();
+        tokio::spawn(async move {
+            while let Ok(Some(line)) = lines.next_line().await {
+                if let Ok(notice) = serde_json::from_str::<StateDirNotice>(&line) {
+                    shared.set_state_dir(notice.state_dir);
+                }
+            }
+        });
+    }
     let (reply, listener) = match bind(&request).await {
         Ok(listener) => {
             let local = listener.local_addr()?;
@@ -77,8 +102,10 @@ pub async fn serve(handoff: StdUnixStream, socket_path: PathBuf) -> Result<()> {
         let (stream, peer) = listener.accept().await?;
         let _ = stream.set_nodelay(true);
         let upstream = upstream.clone();
+        let shared = shared.clone();
         tokio::spawn(async move {
-            if let Err(error) = crate::front::serve_connection(stream, peer, upstream).await {
+            if let Err(error) = crate::front::serve_connection(stream, peer, upstream, shared).await
+            {
                 tracing::debug!(%peer, "connection ended: {error:#}");
             }
         });

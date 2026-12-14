@@ -23,7 +23,7 @@ export T3CODE_NO_BROWSER=1
 export T3CODE_TEST_STALL_MS=${T3CODE_TEST_STALL_MS:-15000}
 export NODE_OPTIONS="--require $root/tests/e2e/stall.cjs"
 
-"$daemon" --upstream "$upstream" serve --host 127.0.0.1 --port 3901 --base-dir "$work/daemon-home" >"$work/daemon.log" 2>&1 &
+T3CODE_DAEMON_LOG=t3code_daemon=debug,warn "$daemon" --upstream "$upstream" serve --host 127.0.0.1 --port 3901 --base-dir "$work/daemon-home" >"$work/daemon.log" 2>&1 &
 "$upstream" serve --host 127.0.0.1 --port 3902 --base-dir "$work/direct-home" >"$work/direct.log" 2>&1 &
 
 wait_for() {
@@ -46,7 +46,8 @@ server_pid() {
 }
 
 status=0
-cp "$root/tests/e2e/client.mjs" "$work/client.mjs"
+cp "$root/tests/e2e/client.mjs" "$root/tests/e2e/fastpath.mjs" "$work/"
 node "$work/client.mjs" 3901 3902 "$(server_pid 3901)" "$(server_pid 3902)" || status=$?
+node "$work/fastpath.mjs" 3901 3902 "$(server_pid 3901)" "$(server_pid 3902)" "$work/daemon.log" || status=$?
 if [ "$status" -ne 0 ]; then tail -40 "$work/daemon.log"; fi
 exit "$status"

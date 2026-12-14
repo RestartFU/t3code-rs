@@ -1,10 +1,11 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use bytes::Bytes;
-use http::{header, HeaderMap, Request, Response, StatusCode};
+use http::{header, HeaderMap, Method, Request, Response, StatusCode};
 use http_body_util::{combinators::BoxBody, BodyExt, Empty, Full};
 use hyper::body::Incoming;
 use hyper::client::conn::http1::SendRequest;
@@ -14,7 +15,21 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpStream, UnixStream};
 use tokio::sync::Mutex;
 
+use crate::fast;
+use crate::state::{Cached, Shared, Template};
+
 pub type Body = BoxBody<Bytes, hyper::Error>;
+
+const DESCRIPTOR_PATIENCE: Duration = Duration::from_millis(300);
+
+fn response_template(response: &Response<Body>) -> Template {
+    let mut template = Response::new(());
+    *template.status_mut() = response.status();
+    *template.version_mut() = response.version();
+    *template.headers_mut() = response.headers().clone();
+    *template.extensions_mut() = response.extensions().clone();
+    Template::from_parts(&template.into_parts().0)
+}
 
 pub struct Peer {
     pub remote: SocketAddr,
@@ -24,6 +39,7 @@ pub struct Peer {
 struct Connection {
     peer: Peer,
     upstream_path: Arc<PathBuf>,
+    shared: Arc<Shared>,
     sender: Mutex<Option<SendRequest<Incoming>>>,
 }
 
@@ -31,11 +47,13 @@ pub async fn serve_connection(
     stream: TcpStream,
     remote: SocketAddr,
     upstream_path: Arc<PathBuf>,
+    shared: Arc<Shared>,
 ) -> Result<()> {
     let local = stream.local_addr()?;
     let connection = Arc::new(Connection {
         peer: Peer { remote, local },
         upstream_path,
+        shared,
         sender: Mutex::new(None),
     });
     let service = service_fn(move |request| {
@@ -45,6 +63,7 @@ pub async fn serve_connection(
     hyper::server::conn::http1::Builder::new()
         .preserve_header_case(true)
         .title_case_headers(false)
+        .auto_date_header(false)
         .serve_connection(TokioIo::new(stream), service)
         .with_upgrades()
         .await?;
@@ -65,12 +84,83 @@ impl Connection {
     async fn forward(&self, request: Request<Incoming>) -> Result<Response<Body>> {
         if is_websocket_upgrade(request.headers()) && request.uri().path() == "/ws" {
             let sender = self.take_sender().await?;
-            return crate::ws::bridge(request, sender).await;
+            let (parts, body) = request.into_parts();
+            let early = tokio::task::block_in_place(|| fast::early_accept(&self.shared, &parts));
+            let request = Request::from_parts(parts, body);
+            return match early {
+                Some(early) => crate::ws::accept_early(request, sender, early, self.shared.clone()),
+                None => crate::ws::bridge(request, sender, self.shared.clone()).await,
+            };
         }
         if is_upgrade(request.headers()) {
             let sender = self.take_sender().await?;
             return tunnel(request, sender).await;
         }
+        if let Some(use_) = fast::ticket_use(request.method(), request.uri().path()) {
+            let (parts, body) = request.into_parts();
+            if let Some(response) =
+                tokio::task::block_in_place(|| fast::issue_ticket(&self.shared, &parts, use_))
+            {
+                return Ok(response);
+            }
+            let origin = parts.headers.get(header::ORIGIN).cloned();
+            let headers = parts.headers.clone();
+            let response = self.send(Request::from_parts(parts, body)).await?;
+            if response.status() == StatusCode::OK {
+                fast::learn_dev_token(&self.shared, &headers);
+                if let Ok(mut templates) = self.shared.ticket_templates.lock() {
+                    templates.insert(origin, Arc::new(response_template(&response)));
+                }
+            }
+            return Ok(response);
+        }
+        if request.method() == Method::GET && request.uri().path() == fast::DESCRIPTOR_PATH {
+            return self.descriptor(request).await;
+        }
+        self.send(request).await
+    }
+
+    async fn descriptor(&self, request: Request<Incoming>) -> Result<Response<Body>> {
+        let key = fast::descriptor_key(request.headers());
+        let cached = self
+            .shared
+            .descriptors
+            .lock()
+            .ok()
+            .and_then(|cache| cache.get(&key).cloned());
+        let sender = self.connect().await?;
+        let shared = self.shared.clone();
+        let fetch = tokio::spawn(async move {
+            let mut sender = sender;
+            let response = sender.send_request(request).await?;
+            let (parts, body) = response.into_parts();
+            let body = body.collect().await?.to_bytes();
+            let cached = Arc::new(Cached {
+                template: Template::from_parts(&parts),
+                body,
+            });
+            if parts.status == StatusCode::OK {
+                if let Ok(mut cache) = shared.descriptors.lock() {
+                    cache.insert(key, cached.clone());
+                }
+            }
+            Ok::<_, anyhow::Error>(cached)
+        });
+        let fetched = match cached {
+            Some(cached) => match tokio::time::timeout(DESCRIPTOR_PATIENCE, fetch).await {
+                Ok(fetched) => fetched,
+                Err(_) => {
+                    tracing::debug!("served the environment descriptor from the last answer");
+                    return Ok(fast::cached_descriptor(&cached));
+                }
+            },
+            None => fetch.await,
+        };
+        let fetched = fetched??;
+        Ok(fast::cached_descriptor(&fetched))
+    }
+
+    async fn send(&self, request: Request<Incoming>) -> Result<Response<Body>> {
         let mut guard = self.sender.lock().await;
         let mut sender = match guard.take() {
             Some(sender) => match ready(sender).await {

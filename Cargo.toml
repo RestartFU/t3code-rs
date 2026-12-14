@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/t3-frame-parts", "crates/t3-rpc", "crates/t3-daemon"]
+members = ["crates/t3-frame-parts", "crates/t3-rpc", "crates/t3-auth", "crates/t3-daemon"]
 exclude = ["parity"]
 
 [workspace.package]
@@ -23,6 +23,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 t3-frame-parts = { path = "crates/t3-frame-parts" }
 t3-rpc = { path = "crates/t3-rpc" }
+t3-auth = { path = "crates/t3-auth" }
 
 [profile.release]
 lto = "thin"

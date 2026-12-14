@@ -19,6 +19,7 @@ function install(spec) {
   const socketPath = spec.slice(separator + 1);
   const originalListen = net.Server.prototype.listen;
   let claimed = false;
+  watchDatabase(fd);
 
   net.Server.prototype.listen = function (...args) {
     if (claimed || !(this instanceof http.Server)) return originalListen.apply(this, args);
@@ -28,6 +29,34 @@ function install(spec) {
     redirect(this, target, fd, socketPath, originalListen);
     return this;
   };
+}
+
+function watchDatabase(fd) {
+  const path = require("node:path");
+  let sqlite;
+  try {
+    sqlite = require("node:sqlite");
+  } catch {
+    return;
+  }
+  const Original = sqlite.DatabaseSync;
+  if (typeof Original !== "function") return;
+  let reported = false;
+  function DatabaseSync(location, ...rest) {
+    if (!reported && typeof location === "string" && path.basename(location) === "statev2.sqlite") {
+      reported = true;
+      try {
+        fs.writeSync(fd, JSON.stringify({ stateDir: path.dirname(path.resolve(location)) }) + "\n");
+      } catch {}
+    }
+    return Reflect.construct(Original, [location, ...rest], new.target ?? Original);
+  }
+  DatabaseSync.prototype = Original.prototype;
+  Object.setPrototypeOf(DatabaseSync, Original);
+  try {
+    sqlite.DatabaseSync = DatabaseSync;
+    require("node:module").syncBuiltinESMExports();
+  } catch {}
 }
 
 function readListenTarget(args) {

@@ -39,6 +39,7 @@ removes a piece of Node or React Native, and the app stays usable at every step.
 crates/
   t3-frame-parts    frame splitting and ack windows of /ws (rust-anything parity unit)
   t3-rpc            Effect RPC wire format
+  t3-auth           session tokens, WebSocket tickets and DPoP proofs as the server checks them
   t3-daemon         the server front: owns the port and serves ported routes and methods
   t3-client-core    (next) connection, auth, sync and state shared by the desktop and mobile apps
 apps/
@@ -67,9 +68,10 @@ Rust core. The desktop app uses GPUI, which Phoenix uses for its desktop client.
 
 1. **Done: front and liveness.** The Rust front owns the port, keeps the client socket alive through
    Node stalls, and compresses outside Node.
-2. **Auth in Rust.** Verify WebSocket tickets: the payload signer, `auth_sessions` and DPoP proofs.
-   Issue them at `POST /api/auth/websocket-ticket[/:use]`. After this, a reconnect's handshake never
-   waits on Node.
+2. **Done: reconnect handshake in Rust.** Tickets are verified and issued in Rust (payload signer,
+   `auth_sessions`, DPoP proofs and replay markers), `/ws` is accepted before Node answers, and the
+   environment descriptor falls back to Node's last answer. A reconnect's handshake no longer waits
+   on Node.
 3. **Reconnect reads.** Serve the first snapshot of `orchestration.subscribeShell` and
    `orchestration.subscribeThread` from the SQLite projections in Rust. Follow live changes from
    `orchestration_v2_events`. Reconnecting then costs a few milliseconds whatever Node is doing.

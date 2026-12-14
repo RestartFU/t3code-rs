@@ -1,0 +1,20 @@
+[package]
+name = "t3-auth"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Session tokens, WebSocket tickets and DPoP proofs as the T3 Code server checks them"
+
+[dependencies]
+base64 = "0.22"
+hmac = "0.12"
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
+serde_json.workspace = true
+sha2 = "0.10"
+subtle = "2"
+url = "2"
+
+[dev-dependencies]
+sha2 = "0.10"
+p256 = { version = "0.13", features = ["ecdsa", "std"] }

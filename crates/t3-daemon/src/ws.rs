@@ -1,3 +1,5 @@
+use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -7,13 +9,16 @@ use http::{header, HeaderName, Request, Response, StatusCode};
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use hyper::client::conn::http1::SendRequest;
+use hyper::upgrade::Upgraded;
 use hyper_util::rt::TokioIo;
 use t3_rpc::{is_partial_frame, parse_client_text, PONG_FRAME, SOCKET_HEARTBEAT_INTERVAL_SECS};
 use tokio::sync::mpsc;
 use tokio::time::{interval_at, Instant, MissedTickBehavior};
 use yawc::{Frame, OpCode, Options, Role, WebSocket};
 
+use crate::fast::EarlyAccept;
 use crate::front::{empty, Body};
+use crate::state::{Shared, Template};
 
 const MAX_MESSAGE_BYTES: usize = 100 * 1024 * 1024;
 
@@ -39,12 +44,14 @@ const HANDSHAKE_HEADERS: [HeaderName; 5] = [
     header::SEC_WEBSOCKET_PROTOCOL,
 ];
 
-pub async fn bridge(
-    request: Request<Incoming>,
-    mut sender: SendRequest<Incoming>,
-) -> Result<Response<Body>> {
-    let (parts, body) = request.into_parts();
-    let mut request = Request::from_parts(parts, ());
+fn plain_client_options() -> Options {
+    Options::default()
+        .without_compression()
+        .with_limits(MAX_MESSAGE_BYTES, MAX_MESSAGE_BYTES)
+        .with_no_delay()
+}
+
+fn upstream_handshake(request: &Request<()>, body: Incoming) -> Result<Request<Incoming>> {
     let mut upstream_request = Request::builder()
         .method(request.method().clone())
         .uri(request.uri().clone())
@@ -54,9 +61,97 @@ pub async fn bridge(
     upstream_request
         .headers_mut()
         .remove(header::SEC_WEBSOCKET_EXTENSIONS);
+    Ok(upstream_request)
+}
+
+pub fn accept_early(
+    request: Request<Incoming>,
+    mut sender: SendRequest<Incoming>,
+    early: EarlyAccept,
+    shared: Arc<Shared>,
+) -> Result<Response<Body>> {
+    let (parts, body) = request.into_parts();
+    let mut request = Request::from_parts(parts, ());
+    let upstream_request = upstream_handshake(&request, body)?;
+    let options = if early.compress {
+        client_options()
+    } else {
+        plain_client_options()
+    };
+    let (client_response, client_upgrade) =
+        match WebSocket::upgrade_with_options(&mut request, options) {
+            Ok(pair) => pair,
+            Err(error) => {
+                tracing::debug!("client handshake rejected: {error}");
+                return Ok(crate::front::plain(StatusCode::BAD_REQUEST, "Bad Request"));
+            }
+        };
+    let (mut parts, _) = client_response.into_parts();
+    for (name, value) in &early.template.headers {
+        if !HANDSHAKE_HEADERS.contains(name) {
+            parts.headers.append(name.clone(), value.clone());
+        }
+    }
+    let upstream = async move {
+        let rejected = || Frame::close(yawc::close::CloseCode::Error, b"");
+        let mut response = sender
+            .send_request(upstream_request)
+            .await
+            .map_err(|error| {
+                tracing::debug!("upstream handshake failed: {error}");
+                rejected()
+            })?;
+        if response.status() != StatusCode::SWITCHING_PROTOCOLS {
+            tracing::warn!(
+                status = %response.status(),
+                "the server refused a socket the daemon had accepted"
+            );
+            if let Ok(mut template) = shared.upgrade_template.lock() {
+                *template = None;
+            }
+            return Err(rejected());
+        }
+        let upgraded = hyper::upgrade::on(&mut response).await.map_err(|error| {
+            tracing::debug!("upstream upgrade failed: {error}");
+            rejected()
+        })?;
+        WebSocket::from_stream(TokioIo::new(upgraded), Role::Client, upstream_options()).map_err(
+            |error| {
+                tracing::debug!("upstream websocket setup failed: {error}");
+                rejected()
+            },
+        )
+    };
+    tokio::spawn(async move {
+        match client_upgrade.await {
+            Ok(client) => pump(client, upstream).await,
+            Err(error) => tracing::debug!("client upgrade did not complete: {error}"),
+        }
+    });
+    tracing::debug!("accepted a socket before the server answered");
+    Ok(Response::from_parts(parts, empty()))
+}
+
+pub async fn bridge(
+    request: Request<Incoming>,
+    mut sender: SendRequest<Incoming>,
+    shared: Arc<Shared>,
+) -> Result<Response<Body>> {
+    let (parts, body) = request.into_parts();
+    let mut request = Request::from_parts(parts, ());
+    let upstream_request = upstream_handshake(&request, body)?;
     let mut upstream_response = sender.send_request(upstream_request).await?;
     if upstream_response.status() != StatusCode::SWITCHING_PROTOCOLS {
         return Ok(upstream_response.map(BodyExt::boxed));
+    }
+    if let Ok(mut template) = shared.upgrade_template.lock() {
+        let (parts, _) = Response::new(()).into_parts();
+        *template = Some(Arc::new(Template {
+            headers: upstream_response.headers().clone(),
+            status: upstream_response.status(),
+            version: upstream_response.version(),
+            extensions: parts.extensions,
+        }));
     }
     let upstream_upgrade = hyper::upgrade::on(&mut upstream_response);
     let (client_response, client_upgrade) =
@@ -104,7 +199,7 @@ pub async fn bridge(
                 return;
             }
         };
-        pump(client, upstream).await;
+        pump(client, std::future::ready(Ok(upstream))).await;
     });
     Ok(Response::from_parts(parts, empty()))
 }
@@ -115,14 +210,16 @@ enum ToClient {
     Close(Frame),
 }
 
-async fn pump<C, U>(client: WebSocket<C>, upstream: WebSocket<U>)
+pub type UpstreamSocket = WebSocket<TokioIo<Upgraded>>;
+
+async fn pump<C, F>(client: WebSocket<C>, upstream: F)
 where
     C: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
-    U: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    F: Future<Output = Result<UpstreamSocket, Frame>> + Send + 'static,
 {
     let (mut client_tx, mut client_rx) = client.split();
-    let (mut upstream_tx, mut upstream_rx) = upstream.split();
     let (to_client, mut queue) = mpsc::channel::<ToClient>(256);
+    let (to_upstream, mut from_client) = mpsc::channel::<Frame>(1024);
 
     let writer = tokio::spawn(async move {
         let heartbeat = Duration::from_secs(SOCKET_HEARTBEAT_INTERVAL_SECS);
@@ -178,27 +275,47 @@ where
         let _ = client_tx.close().await;
     });
 
-    let upstream_reader = {
+    let upstream_side = {
         let to_client = to_client.clone();
         tokio::spawn(async move {
-            while let Some(frame) = upstream_rx.next().await {
-                let item = match frame.opcode() {
-                    OpCode::Text => ToClient::Upstream(Frame::text(frame.payload().clone())),
-                    OpCode::Binary => ToClient::Upstream(Frame::binary(frame.payload().clone())),
-                    OpCode::Close => ToClient::Close(close_like(&frame)),
-                    _ => continue,
-                };
-                let closing = matches!(item, ToClient::Close(_));
-                if to_client.send(item).await.is_err() || closing {
+            let upstream = match upstream.await {
+                Ok(upstream) => upstream,
+                Err(close) => {
+                    let _ = to_client.send(ToClient::Close(close)).await;
                     return;
                 }
+            };
+            let (mut upstream_tx, mut upstream_rx) = upstream.split();
+            let reader = tokio::spawn(async move {
+                while let Some(frame) = upstream_rx.next().await {
+                    let item = match frame.opcode() {
+                        OpCode::Text => ToClient::Upstream(Frame::text(frame.payload().clone())),
+                        OpCode::Binary => {
+                            ToClient::Upstream(Frame::binary(frame.payload().clone()))
+                        }
+                        OpCode::Close => ToClient::Close(close_like(&frame)),
+                        _ => continue,
+                    };
+                    let closing = matches!(item, ToClient::Close(_));
+                    if to_client.send(item).await.is_err() || closing {
+                        return;
+                    }
+                }
+                let _ = to_client
+                    .send(ToClient::Close(Frame::close(
+                        yawc::close::CloseCode::Away,
+                        b"",
+                    )))
+                    .await;
+            });
+            while let Some(frame) = from_client.recv().await {
+                let closing = frame.opcode() == OpCode::Close;
+                if upstream_tx.send(frame).await.is_err() || closing {
+                    break;
+                }
             }
-            let _ = to_client
-                .send(ToClient::Close(Frame::close(
-                    yawc::close::CloseCode::Away,
-                    b"",
-                )))
-                .await;
+            let _ = upstream_tx.close().await;
+            let _ = reader.await;
         })
     };
 
@@ -221,18 +338,18 @@ where
             }
             OpCode::Binary => Frame::binary(frame.payload().clone()),
             OpCode::Close => {
-                let _ = upstream_tx.send(close_like(&frame)).await;
+                let _ = to_upstream.send(close_like(&frame)).await;
                 break;
             }
             _ => continue,
         };
-        if upstream_tx.send(forward).await.is_err() {
+        if to_upstream.send(forward).await.is_err() {
             break;
         }
     }
-    let _ = upstream_tx.close().await;
+    drop(to_upstream);
     drop(to_client);
-    let _ = upstream_reader.await;
+    let _ = upstream_side.await;
     let _ = writer.await;
 }
 
