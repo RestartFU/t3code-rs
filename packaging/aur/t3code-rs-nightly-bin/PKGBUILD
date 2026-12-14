@@ -1,0 +1,73 @@
+# Maintainer: RestartFU <RestartFU at users dot noreply dot github dot com>
+
+pkgname=t3code-rs-nightly-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Unofficial Rust desktop and server front for T3 Code'
+arch=('x86_64' 'aarch64')
+url='https://github.com/RestartFU/t3code-rs'
+license=('MIT')
+depends=(
+  'fontconfig'
+  'freetype2'
+  'gcc-libs'
+  'glibc'
+  'libx11'
+  'libxcb'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  'vulkan-icd-loader'
+  'wayland'
+)
+provides=("t3code-rs=$pkgver")
+conflicts=('t3code-rs' 't3code-rs-bin')
+options=('!debug' '!strip')
+
+_appimage="t3code-rs-${pkgver//_/-}-${CARCH/aarch64/arm64}.AppImage"
+_asset_x86_64="t3code-rs-0.1.0-x86_64.AppImage"
+_asset_aarch64="t3code-rs-0.1.0-arm64.AppImage"
+source=("${pkgname}-${pkgver}-LICENSE::https://raw.githubusercontent.com/RestartFU/t3code-rs/v${pkgver//_/-}/LICENSE")
+sha256sums=('0000000000000000000000000000000000000000000000000000000000000000') # license
+source_x86_64=("t3code-rs-${pkgver//_/-}-x86_64.AppImage::https://github.com/RestartFU/t3code-rs/releases/download/v${pkgver//_/-}/$_asset_x86_64")
+sha256sums_x86_64=('0000000000000000000000000000000000000000000000000000000000000000')
+source_aarch64=("t3code-rs-${pkgver//_/-}-arm64.AppImage::https://github.com/RestartFU/t3code-rs/releases/download/v${pkgver//_/-}/$_asset_aarch64")
+sha256sums_aarch64=('0000000000000000000000000000000000000000000000000000000000000000')
+
+prepare() {
+  chmod +x "$srcdir/$_appimage"
+  rm -rf "$srcdir/squashfs-root"
+  "$srcdir/$_appimage" --appimage-extract >/dev/null
+
+  if [[ ! -x "$srcdir/squashfs-root/usr/bin/t3code-desktop" ||
+        ! -x "$srcdir/squashfs-root/usr/bin/t3code-daemon" ]]; then
+    echo 'The AppImage payload is missing the desktop app or the daemon.' >&2
+    return 1
+  fi
+}
+
+package() {
+  install -Dm755 "$srcdir/squashfs-root/usr/bin/t3code-desktop" "$pkgdir/opt/$pkgname/t3code-desktop"
+  install -Dm755 "$srcdir/squashfs-root/usr/bin/t3code-daemon" "$pkgdir/opt/$pkgname/t3code-daemon"
+  install -d "$pkgdir/usr/bin"
+  ln -s "/opt/$pkgname/t3code-desktop" "$pkgdir/usr/bin/t3code-rs-desktop"
+  ln -s "/opt/$pkgname/t3code-daemon" "$pkgdir/usr/bin/t3code-rs"
+
+  install -Dm644 "$srcdir/squashfs-root/usr/share/icons/hicolor/512x512/apps/t3code-rs.png" \
+    "$pkgdir/usr/share/icons/hicolor/512x512/apps/t3code-rs.png"
+
+  install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/t3code-rs.desktop" <<'DESKTOP'
+[Desktop Entry]
+Name=t3code-rs
+Comment=Unofficial Rust desktop for the T3 Code server
+Exec=t3code-rs-desktop %U
+TryExec=t3code-rs-desktop
+Terminal=false
+Type=Application
+Icon=t3code-rs
+StartupWMClass=t3code-rs
+Categories=Development;
+DESKTOP
+
+  install -Dm644 "$srcdir/${pkgname}-${pkgver}-LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

@@ -1,0 +1,447 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+      - "!v*-nightly.*"
+      - "!v*-preview.*"
+  schedule:
+    - cron: "38 7 * * *"
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Release channel"
+        required: false
+        default: preview
+        type: choice
+        options:
+          - preview
+          - stable
+          - nightly
+      version:
+        description: "Stable version (for example 1.2.3). Defaults to the workspace version."
+        required: false
+        type: string
+
+concurrency:
+  group: release-${{ (github.event_name == 'schedule' || inputs.channel == 'nightly' || inputs.channel == 'preview') && 'nightly' || 'stable' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      release_channel: ${{ steps.release_meta.outputs.release_channel }}
+      version: ${{ steps.release_meta.outputs.version }}
+      tag: ${{ steps.release_meta.outputs.tag }}
+      release_name: ${{ steps.release_meta.outputs.name }}
+      cli_dist_tag: ${{ steps.release_meta.outputs.cli_dist_tag }}
+      is_prerelease: ${{ steps.release_meta.outputs.is_prerelease }}
+      make_latest: ${{ steps.release_meta.outputs.make_latest }}
+      previous_tag: ${{ steps.previous_tag.outputs.previous_tag }}
+      due: ${{ steps.due.outputs.due }}
+      ref: ${{ github.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: due
+        name: Check whether a nightly is due
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "schedule" ]] && git tag --points-at HEAD | grep -q -- '-nightly\.'; then
+            echo "HEAD already shipped as $(git tag --points-at HEAD | grep -- '-nightly\.' | head -n 1); skipping." >> "$GITHUB_STEP_SUMMARY"
+            echo "due=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "due=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - id: release_meta
+        name: Resolve release version
+        env:
+          DISPATCH_CHANNEL: ${{ github.event.inputs.channel }}
+          DISPATCH_VERSION: ${{ github.event.inputs.version }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          base_version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          date="$(date -u +%Y%m%d)"
+          short_sha="${GITHUB_SHA::12}"
+          channel=stable
+          if [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
+            channel=nightly
+          elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            channel="${DISPATCH_CHANNEL:-preview}"
+          fi
+
+          case "$channel" in
+            nightly)
+              version="${base_version}-nightly.${date}.${RUN_NUMBER}"
+              echo "name=t3code-rs Nightly ${version} (${short_sha})" >> "$GITHUB_OUTPUT"
+              echo "cli_dist_tag=nightly" >> "$GITHUB_OUTPUT"
+              echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+              echo "make_latest=false" >> "$GITHUB_OUTPUT"
+              ;;
+            preview)
+              version="${base_version}-preview.${date}.${RUN_NUMBER}"
+              echo "name=t3code-rs Preview ${version} (${short_sha})" >> "$GITHUB_OUTPUT"
+              echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+              echo "make_latest=false" >> "$GITHUB_OUTPUT"
+              ;;
+            stable)
+              if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+                raw="${DISPATCH_VERSION:-$base_version}"
+              else
+                raw="$GITHUB_REF_NAME"
+              fi
+              version="${raw#v}"
+              if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+                echo "Invalid release version: $raw" >&2
+                exit 1
+              fi
+              echo "name=t3code-rs v${version}" >> "$GITHUB_OUTPUT"
+              echo "cli_dist_tag=latest" >> "$GITHUB_OUTPUT"
+              if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+                echo "make_latest=true" >> "$GITHUB_OUTPUT"
+              else
+                echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+                echo "make_latest=false" >> "$GITHUB_OUTPUT"
+              fi
+              ;;
+            *)
+              echo "Unknown release channel: $channel" >&2
+              exit 1
+              ;;
+          esac
+          echo "release_channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing **$version** on the **$channel** channel from \`$GITHUB_SHA\`." >> "$GITHUB_STEP_SUMMARY"
+
+      - id: previous_tag
+        name: Resolve previous release tag
+        env:
+          CHANNEL: ${{ steps.release_meta.outputs.release_channel }}
+          TAG: ${{ steps.release_meta.outputs.tag }}
+        run: |
+          case "$CHANNEL" in
+            stable) pattern='^v[0-9]+\.[0-9]+\.[0-9]+$' ;;
+            nightly) pattern='^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$' ;;
+            *) pattern='^$' ;;
+          esac
+          previous="$(git tag --sort=-version:refname | grep -E "$pattern" | grep -vxF "$TAG" | head -n 1 || true)"
+          echo "previous_tag=$previous" >> "$GITHUB_OUTPUT"
+
+  quality:
+    name: Release quality checks
+    needs: [preflight]
+    if: needs.preflight.outputs.due == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: scripts/desktop-deps.sh
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
+  build:
+    name: ${{ matrix.label }}
+    needs: [preflight]
+    if: needs.preflight.outputs.due == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS arm64
+            runner: macos-15
+            platform: mac
+            cli_platform: darwin
+            arch: arm64
+            target: aarch64-apple-darwin
+            cli_archive: true
+            native: true
+          - label: macOS x64
+            runner: macos-15
+            platform: mac
+            cli_platform: darwin
+            arch: x64
+            target: x86_64-apple-darwin
+            cli_archive: false
+            native: false
+          - label: Linux x64
+            runner: ubuntu-22.04
+            platform: linux
+            cli_platform: linux
+            arch: x64
+            target: x86_64-unknown-linux-gnu
+            cli_archive: true
+            native: true
+          - label: Linux arm64
+            runner: ubuntu-22.04-arm
+            platform: linux
+            cli_platform: linux
+            arch: arm64
+            target: aarch64-unknown-linux-gnu
+            cli_archive: true
+            native: true
+          - label: Windows x64
+            runner: windows-2025
+            platform: win
+            cli_platform: win32
+            arch: x64
+            target: x86_64-pc-windows-msvc
+            cli_archive: true
+            native: true
+          - label: Windows arm64
+            runner: windows-11-arm
+            platform: win
+            cli_platform: win32
+            arch: arm64
+            target: aarch64-pc-windows-msvc
+            cli_archive: true
+            native: true
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install Linux build dependencies
+        if: matrix.platform == 'linux'
+        run: scripts/desktop-deps.sh
+
+      - name: Install NSIS
+        if: matrix.platform == 'win'
+        run: |
+          if ! command -v makensis >/dev/null && [[ ! -x "/c/Program Files (x86)/NSIS/makensis.exe" ]]; then
+            choco install nsis -y --no-progress
+          fi
+
+      - name: Stamp the release version
+        run: |
+          sed -i.bak "/^\[workspace.package\]/,/^\[/s/^version = \".*\"/version = \"$VERSION\"/" Cargo.toml
+          rm -f Cargo.toml.bak
+          grep -n '^version' Cargo.toml
+
+      - name: Build
+        run: cargo build --release --target ${{ matrix.target }} -p t3-daemon -p t3-desktop
+
+      - name: Check the daemon version
+        if: matrix.native
+        run: |
+          exe=""
+          [[ "${{ matrix.platform }}" == win ]] && exe=.exe
+          actual="$("target/${{ matrix.target }}/release/t3code-daemon$exe" --version | tr -d '\r')"
+          if [[ "$actual" != "$VERSION" ]]; then
+            echo "t3code-daemon --version printed '$actual', expected '$VERSION'" >&2
+            exit 1
+          fi
+
+      - name: Build the CLI archive
+        if: matrix.cli_archive
+        run: scripts/build-cli-archive.sh "$VERSION" ${{ matrix.cli_platform }} ${{ matrix.arch }} "target/${{ matrix.target }}/release" cli-out
+
+      - name: Test the installer against the archive
+        if: matrix.cli_archive && matrix.platform == 'linux'
+        run: tests/install/run.sh cli-out "$VERSION"
+
+      - name: Build the desktop artifacts
+        run: scripts/build-desktop-artifact.sh "$VERSION" ${{ matrix.platform }} ${{ matrix.arch }} "target/${{ matrix.target }}/release" desktop-out
+
+      - name: Upload the CLI archive
+        if: matrix.cli_archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.cli_platform }}-${{ matrix.arch }}
+          path: cli-out/*
+          if-no-files-found: error
+
+      - name: Upload the desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
+          path: desktop-out/t3code-rs-*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [preflight, quality, build]
+    if: ${{ !failure() && !cancelled() && needs.preflight.outputs.due == 'true' && needs.quality.result == 'success' && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all desktop artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Download all CLI archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: cli-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Write CLI archive checksums
+        run: |
+          set -euo pipefail
+          cd release-assets
+          shopt -s nullglob
+          archives=(t3code-rs-*-darwin-*.tar.gz t3code-rs-*-linux-*.tar.gz t3code-rs-*-win32-*.zip)
+          if [[ ${#archives[@]} -ne 5 ]]; then
+            echo "Expected 5 CLI archives, found ${#archives[@]}: ${archives[*]}" >&2
+            exit 1
+          fi
+          sha256sum "${archives[@]}" > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Attach the installers
+        run: cp scripts/install.sh scripts/install.ps1 release-assets/
+
+      - name: Write preview release notes
+        if: needs.preflight.outputs.release_channel == 'preview'
+        run: |
+          cat > release-notes.md <<'EOF'
+          > [!WARNING]
+          > **This is a preview build. Do not install it unless you know exactly why you are here.**
+          >
+          > Preview builds are cut from unreleased branches to exercise the release pipeline. They can be broken, receive no fixes, and are not supported. Install the [latest release](https://github.com/RestartFU/t3code-rs/releases/latest) or a nightly instead.
+
+          Built from `${{ needs.preflight.outputs.ref }}`.
+          EOF
+
+      - name: Write install notes
+        if: needs.preflight.outputs.release_channel != 'preview'
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+          CHANNEL: ${{ needs.preflight.outputs.release_channel }}
+        run: |
+          {
+            echo '> t3code-rs is unofficial and is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.'
+            echo
+            echo '## Install'
+            echo
+            echo 'macOS and Linux:'
+            echo
+            echo '```sh'
+            if [[ "$CHANNEL" == nightly ]]; then
+              echo "curl -fsSL https://github.com/RestartFU/t3code-rs/releases/download/v$VERSION/install.sh | T3CODE_RS_VERSION=$VERSION sh"
+            else
+              echo 'curl -fsSL https://github.com/RestartFU/t3code-rs/releases/latest/download/install.sh | sh'
+            fi
+            echo '```'
+            echo
+            echo 'Windows (PowerShell):'
+            echo
+            echo '```powershell'
+            if [[ "$CHANNEL" == nightly ]]; then
+              echo "\$env:T3CODE_RS_VERSION = \"$VERSION\"; irm https://github.com/RestartFU/t3code-rs/releases/download/v$VERSION/install.ps1 | iex"
+            else
+              echo 'irm https://github.com/RestartFU/t3code-rs/releases/latest/download/install.ps1 | iex'
+            fi
+            echo '```'
+            echo
+            echo "npm: \`npm install -g t3code-rs@$VERSION\`"
+            echo
+            echo 'Desktop: the `.dmg`/`.zip` (macOS), `.AppImage`/`.deb` (Linux) or `.exe` (Windows) below.'
+          } > release-notes.md
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.preflight.outputs.tag }}
+          target_commitish: ${{ needs.preflight.outputs.ref }}
+          name: ${{ needs.preflight.outputs.release_name }}
+          body_path: release-notes.md
+          generate_release_notes: ${{ needs.preflight.outputs.release_channel != 'preview' && needs.preflight.outputs.previous_tag != '' }}
+          prerelease: ${{ needs.preflight.outputs.is_prerelease }}
+          draft: ${{ needs.preflight.outputs.is_prerelease }}
+          make_latest: ${{ needs.preflight.outputs.make_latest }}
+          files: |
+            release-assets/*.dmg
+            release-assets/*.zip
+            release-assets/*.AppImage
+            release-assets/*.deb
+            release-assets/*.exe
+            release-assets/*.tar.gz
+            release-assets/SHA256SUMS
+            release-assets/install.sh
+            release-assets/install.ps1
+          fail_on_unmatched_files: true
+          token: ${{ github.token }}
+
+      - name: Publish prerelease
+        if: needs.preflight.outputs.is_prerelease == 'true' && needs.preflight.outputs.release_channel != 'preview'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+        run: gh release edit "$RELEASE_TAG" --draft=false
+
+  publish_cli:
+    name: Publish CLI to npm
+    needs: [preflight, release]
+    if: ${{ !failure() && !cancelled() && needs.release.result == 'success' && needs.preflight.outputs.release_channel != 'preview' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Build the npm launcher
+        run: scripts/build-npm-launcher.sh "${{ needs.preflight.outputs.version }}" npm-packages
+      - name: Publish
+        env:
+          DIST_TAG: ${{ needs.preflight.outputs.cli_dist_tag }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if ! npm publish --access public --tag "$DIST_TAG" --provenance ./npm-packages/t3code-rs.tgz; then
+            echo "::error::npm publish failed. Add an NPM_TOKEN secret, or register .github/workflows/release.yml as a trusted publisher for the t3code-rs package." >&2
+            exit 1
+          fi
+
+  publish_aur:
+    name: Publish AUR package
+    needs: [preflight, release]
+    if: ${{ !failure() && !cancelled() && needs.release.result == 'success' && needs.preflight.outputs.release_channel != 'preview' }}
+    uses: ./.github/workflows/publish-aur.yml
+    with:
+      release_tag: ${{ needs.preflight.outputs.tag }}
+    secrets:
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}

@@ -15,7 +15,8 @@ if (handoff) install(handoff);
 
 function install(spec) {
   const separator = spec.indexOf(":");
-  const fd = Number(spec.slice(0, separator));
+  const control = spec.slice(0, separator);
+  const fd = /^\d+$/.test(control) ? Number(control) : fs.openSync(control, "r+");
   const socketPath = spec.slice(separator + 1);
   const originalListen = net.Server.prototype.listen;
   let claimed = false;

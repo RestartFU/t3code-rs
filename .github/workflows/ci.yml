@@ -54,3 +54,28 @@ jobs:
         with:
           node-version: 24
       - run: parity/run.sh
+
+  portability:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test -p t3-runtime
+
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p t3-daemon
+      - run: scripts/build-cli-archive.sh 0.1.0 linux x64 target/debug cli-out
+      - run: tests/install/run.sh cli-out 0.1.0

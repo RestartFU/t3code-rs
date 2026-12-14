@@ -11,6 +11,8 @@ use tokio::process::{Child, Command};
 
 use crate::http::Http;
 
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const READINESS_INTERVAL: Duration = Duration::from_millis(100);
 const READINESS_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -31,20 +33,23 @@ fn free_port() -> Result<u16> {
     Ok(TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port())
 }
 
+const DAEMON: &str = if cfg!(windows) {
+    "t3code-daemon.exe"
+} else {
+    "t3code-daemon"
+};
+
 pub fn default_t3_home() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default()
-        .join(".t3")
+    t3_runtime::t3_home()
 }
 
 pub fn daemon_program() -> PathBuf {
     let sibling = std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("t3code-daemon")));
+        .and_then(|exe| exe.parent().map(|dir| dir.join(DAEMON)));
     match sibling {
         Some(path) if path.is_file() => path,
-        _ => PathBuf::from("t3code-daemon"),
+        _ => PathBuf::from(DAEMON),
     }
 }
 
@@ -67,12 +72,17 @@ impl LocalBackend {
             "tailscaleServeEnabled": false,
             "tailscaleServePort": 443,
         });
+        let upstream = t3_runtime::ensure_upstream(t3_home, |_| {}).await?;
         let program = daemon.map(Path::to_path_buf).unwrap_or_else(daemon_program);
         let mut command = Command::new(program);
         command
+            .arg("--upstream")
+            .arg(upstream)
             .args(["--bootstrap-fd", "0"])
             .stdin(Stdio::piped())
             .kill_on_drop(true);
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
         #[cfg(target_os = "linux")]
         unsafe {
             command.pre_exec(|| {

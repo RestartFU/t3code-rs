@@ -45,12 +45,15 @@ crates/
   t3-shell-model    the sidebar's thread list: grouping, status, shelves and sorting
   t3-thread-model   a thread's stream, history and timeline rows, and the commands it sends
   t3-provider-model provider status banners and the composer's model picker trigger
+  t3-runtime        finds the pinned upstream server or installs it from upstream's release
   t3-cli            `t3code-client`, a command line client over t3-client-core
 apps/
   desktop           GPUI app: sidebar, timeline, composer; starts its own daemon
   mobile            (planned) SwiftUI and Jetpack Compose over t3-client-core through UniFFI
 parity/             one folder per ported unit: verbatim upstream source, rust-anything crate
-tests/              preload tests and end-to-end checks against the real upstream server
+tests/              preload, installer and end-to-end checks against the real upstream server
+packaging/          npm launcher, AUR packages, icons, and desktop bundle metadata
+scripts/            install.sh and install.ps1, and the release archive and bundle builders
 ```
 
 Mobile follows Discord's Phoenix layout: native views on each platform, with all non-UI code in one

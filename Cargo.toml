@@ -1,9 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["crates/t3-frame-parts", "crates/t3-rpc", "crates/t3-auth", "crates/t3-daemon", "crates/t3-client-core", "crates/t3-cli", "crates/t3-shell-model", "crates/t3-thread-model", "crates/t3-provider-model", "apps/desktop"]
+members = ["crates/t3-frame-parts", "crates/t3-rpc", "crates/t3-auth", "crates/t3-daemon", "crates/t3-client-core", "crates/t3-cli", "crates/t3-shell-model", "crates/t3-thread-model", "crates/t3-provider-model", "crates/t3-runtime", "apps/desktop"]
 exclude = ["parity"]
 
 [workspace.package]
+version = "0.1.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/RestartFU/t3code-rs"
@@ -24,6 +25,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 t3-frame-parts = { path = "crates/t3-frame-parts" }
 t3-rpc = { path = "crates/t3-rpc" }
 t3-auth = { path = "crates/t3-auth" }
+t3-runtime = { path = "crates/t3-runtime" }
 
 [profile.release]
 lto = "thin"

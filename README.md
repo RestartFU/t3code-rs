@@ -18,9 +18,43 @@ behind that, the architecture and the order of work.
 | `t3code-daemon` | Runs the upstream server behind a Rust front; serves the whole reconnect handshake in Rust |
 | Shared client core (`t3-client-core`) | Pairs (bearer, DPoP, desktop bootstrap), connects, follows the server config and shell, and resumes streams from their last sequence; reconnects in 15–40 ms. `t3code-client` drives it |
 | Shell and thread models (`t3-shell-model`, `t3-thread-model`) | Upstream's sidebar grouping, status pills and shelves, and its thread stream, history merge and timeline rows, ported with their tests |
+| Server runtime (`t3-runtime`) | Finds the pinned upstream server, or installs it from upstream's release exactly as upstream's installer does |
 | Provider model (`t3-provider-model`) | Upstream's provider status banner and composer model picker trigger, checked against a captured 0.1.16 server config |
 | Desktop (GPUI) | Launches the daemon itself, shows the sidebar and the thread timeline, and sends messages. Settings, terminal, diffs and the right panel are next |
 | Mobile (SwiftUI and Compose over the Rust core) | Planned |
+
+## Install
+
+Releases follow upstream's installation setup on every platform, under the `t3code-rs` name.
+
+macOS (Apple silicon) and Linux:
+
+```sh
+curl -fsSL https://github.com/RestartFU/t3code-rs/releases/latest/download/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://github.com/RestartFU/t3code-rs/releases/latest/download/install.ps1 | iex
+```
+
+npm: `npm install -g t3code-rs`. Arch Linux: `t3code-rs-bin` or `t3code-rs-nightly-bin` from the AUR.
+The desktop app ships as `.dmg` and `.zip` for macOS (arm64 and x64), `.AppImage` and `.deb` for
+Linux (x64 and arm64), and an `.exe` installer for Windows (x64 and arm64), on the
+[releases page](https://github.com/RestartFU/t3code-rs/releases).
+
+The installers take the same settings as upstream's, with a `T3CODE_RS_` prefix: `T3CODE_RS_CHANNEL`
+(`stable`, `nightly` or `preview`), `T3CODE_RS_VERSION`, `T3CODE_RS_HOME` (default `~/.t3code-rs`),
+`T3CODE_RS_INSTALL_BIN_DIR` (default `~/.local/bin`) and `T3CODE_RS_RELEASE_BASE_URL`. The archive
+is checked against the release's `SHA256SUMS` and unpacked into
+`$T3CODE_RS_HOME/runtime/versions/<version>`, and a `t3code-rs` launcher goes into the bin folder.
+
+t3code-rs does not redistribute upstream's server. The installer, the npm launcher and the daemon
+itself install the T3 Code server version in [UPSTREAM_VERSION](UPSTREAM_VERSION) from
+[upstream's own release](https://github.com/pingdotgg/t3code/releases), verified against its
+`SHA256SUMS`, into `$T3CODE_HOME/runtime/versions/<version>` (default `~/.t3`). That is the folder
+upstream's installer uses, so an existing upstream install of that version is reused.
 
 ## The daemon today
 
@@ -79,8 +113,10 @@ Measured against the real upstream 0.1.16 server with a 15 s event-loop stall in
 t3code-daemon --upstream ~/.t3/runtime/versions/0.1.16/t3 serve --host 0.0.0.0 --port 3773
 ```
 
-`--upstream` points at the server executable itself, not the npm launcher. Without it, `t3` is looked
-up on `PATH`.
+`--upstream` points at the server executable itself, not the npm launcher. Without it, the daemon
+runs the server version in [UPSTREAM_VERSION](UPSTREAM_VERSION) from `$T3CODE_HOME/runtime/versions`,
+and installs it from upstream's release first when it is missing. On a platform upstream ships no
+server build for, such as an Intel Mac, it looks for `t3` on `PATH` instead.
 
 ## Checks
 
@@ -89,6 +125,7 @@ cargo test                                      # Rust unit tests
 node --test tests/preload/preload.test.mjs      # the listen redirect and peer header
 tests/e2e/run.sh                                # daemon vs. upstream, real server from npm
 tests/visual/run.sh                             # upstream web UI vs. GPUI desktop, same seeded state
+tests/install/run.sh <archive-dir> <version>    # install.sh against a built CLI archive
 parity/run.sh                                   # rust-anything record, diff and gate per ported unit
 ```
 

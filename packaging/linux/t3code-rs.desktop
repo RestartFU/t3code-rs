@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=t3code-rs
+Comment=Unofficial Rust desktop for the T3 Code server
+Exec=t3code-desktop %U
+TryExec=t3code-desktop
+Terminal=false
+Type=Application
+Icon=t3code-rs
+StartupWMClass=t3code-rs
+Categories=Development;

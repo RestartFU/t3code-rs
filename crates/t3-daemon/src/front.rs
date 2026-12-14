@@ -12,7 +12,7 @@ use hyper::client::conn::http1::SendRequest;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use tokio::io::AsyncWriteExt;
-use tokio::net::{TcpStream, UnixStream};
+use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 
 use crate::fast;
@@ -186,7 +186,7 @@ impl Connection {
     }
 
     async fn connect(&self) -> Result<SendRequest<Incoming>> {
-        let mut stream = UnixStream::connect(self.upstream_path.as_path())
+        let mut stream = crate::upstream::connect(self.upstream_path.as_path())
             .await
             .context("connecting to the T3 Code server")?;
         stream.write_all(peer_header(&self.peer).as_bytes()).await?;

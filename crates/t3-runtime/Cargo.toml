@@ -1,0 +1,13 @@
+[package]
+name = "t3-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Finds or downloads the pinned upstream T3 Code server"
+
+[dependencies]
+anyhow.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2"] }
+sha2 = "0.10"
+tokio.workspace = true

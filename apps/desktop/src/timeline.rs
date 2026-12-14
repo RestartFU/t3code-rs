@@ -8,17 +8,16 @@ pub fn clock_label(iso: &str) -> String {
     let Some(ms) = t3_shell_model::iso::parse(iso) else {
         return String::new();
     };
-    let seconds = (ms / 1000) as libc::time_t;
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    if unsafe { libc::localtime_r(&seconds, &mut tm) }.is_null() {
+    let Ok(timestamp) = jiff::Timestamp::from_millisecond(ms) else {
         return String::new();
-    }
-    let hour = match tm.tm_hour % 12 {
+    };
+    let local = timestamp.to_zoned(jiff::tz::TimeZone::system());
+    let hour = match local.hour() % 12 {
         0 => 12,
         hour => hour,
     };
-    let meridiem = if tm.tm_hour < 12 { "AM" } else { "PM" };
-    format!("{hour}:{:02} {meridiem}", tm.tm_min)
+    let meridiem = if local.hour() < 12 { "AM" } else { "PM" };
+    format!("{hour}:{:02} {meridiem}", local.minute())
 }
 
 pub fn entries(rows: &[TimelineRow], workspace_root: Option<&str>) -> Vec<TimelineEntry> {

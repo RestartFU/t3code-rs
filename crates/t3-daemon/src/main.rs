@@ -38,14 +38,19 @@ fn main() -> ExitCode {
 }
 
 async fn run() -> Result<ExitCode> {
-    let (upstream_program, args) = split_args(std::env::args_os().skip(1).collect())?;
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if args.len() == 1 && (args[0] == "--version" || args[0] == "-v") {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return Ok(ExitCode::SUCCESS);
+    }
+    let (upstream_program, args) = split_args(args).await?;
     let child = upstream::spawn(&upstream_program, &args).context("starting the T3 Code server")?;
     upstream::supervise(child).await
 }
 
-fn split_args(mut args: Vec<OsString>) -> Result<(OsString, Vec<OsString>)> {
+async fn split_args(mut args: Vec<OsString>) -> Result<(OsString, Vec<OsString>)> {
     let Some(first) = args.first().and_then(|arg| arg.to_str()) else {
-        return Ok((upstream::default_program()?, args));
+        return Ok((upstream::default_program().await?, args));
     };
     if first == "--upstream" {
         anyhow::ensure!(
@@ -61,5 +66,5 @@ fn split_args(mut args: Vec<OsString>) -> Result<(OsString, Vec<OsString>)> {
         args.remove(0);
         return Ok((program, args));
     }
-    Ok((upstream::default_program()?, args))
+    Ok((upstream::default_program().await?, args))
 }

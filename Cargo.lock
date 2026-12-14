@@ -5821,6 +5821,7 @@ dependencies = [
  "sha2 0.10.9",
  "t3-auth",
  "t3-frame-parts",
+ "t3-runtime",
  "tokio",
  "tracing",
  "url",
@@ -5846,13 +5847,16 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "socket2",
  "subtle",
  "t3-auth",
  "t3-rpc",
+ "t3-runtime",
  "tokio",
  "tracing",
  "tracing-subscriber",
  "url",
+ "windows-sys 0.61.2",
  "yawc",
 ]
 
@@ -5865,7 +5869,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "gpui_renderer_wgpu",
- "libc",
+ "jiff",
  "serde_json",
  "smallvec",
  "swash",
@@ -5898,6 +5902,16 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "t3-frame-parts",
+]
+
+[[package]]
+name = "t3-runtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "reqwest",
+ "sha2 0.10.9",
+ "tokio",
 ]
 
 [[package]]

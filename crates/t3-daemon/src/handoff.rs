@@ -1,12 +1,12 @@
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
-use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, TcpSocket, UnixStream};
+use socket2::{Domain, Protocol, Socket, Type};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::net::TcpListener;
 
 use crate::state::Shared;
 
@@ -42,10 +42,11 @@ struct StateDirNotice {
     state_dir: PathBuf,
 }
 
-pub async fn serve(handoff: StdUnixStream, socket_path: PathBuf) -> Result<()> {
-    handoff.set_nonblocking(true)?;
-    let stream = UnixStream::from_std(handoff)?;
-    let (read, mut write) = stream.into_split();
+pub async fn serve<S>(control: S, socket_path: PathBuf) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
+    let (read, mut write) = tokio::io::split(control);
     let mut lines = BufReader::new(read).lines();
     let shared = Arc::new(Shared::new());
     let request: ListenRequest = loop {
@@ -81,15 +82,18 @@ pub async fn serve(handoff: StdUnixStream, socket_path: PathBuf) -> Result<()> {
                 Some(listener),
             )
         }
-        Err(error) => (
-            ListenReply::Failed {
-                ok: false,
-                code: errno_code(&error),
-                errno: -error.raw_os_error().unwrap_or(0),
-                message: error.to_string(),
-            },
-            None,
-        ),
+        Err(error) => {
+            let (code, errno) = listen_error(&error);
+            (
+                ListenReply::Failed {
+                    ok: false,
+                    code: code.to_owned(),
+                    errno,
+                    message: error.to_string(),
+                },
+                None,
+            )
+        }
     };
     let mut payload = serde_json::to_vec(&reply)?;
     payload.push(b'\n');
@@ -137,42 +141,29 @@ async fn bind(request: &ListenRequest) -> std::io::Result<TcpListener> {
 }
 
 fn bind_one(address: SocketAddr, ipv6_only: bool) -> std::io::Result<TcpListener> {
-    let socket = if address.is_ipv4() {
-        TcpSocket::new_v4()?
-    } else {
-        let socket = TcpSocket::new_v6()?;
-        set_ipv6_only(&socket, ipv6_only)?;
-        socket
-    };
-    socket.set_reuseaddr(true)?;
-    socket.bind(address)?;
-    socket.listen(511)
-}
-
-fn set_ipv6_only(socket: &TcpSocket, enabled: bool) -> std::io::Result<()> {
-    use std::os::fd::AsRawFd;
-    let value: libc::c_int = enabled.into();
-    let result = unsafe {
-        libc::setsockopt(
-            socket.as_raw_fd(),
-            libc::IPPROTO_IPV6,
-            libc::IPV6_V6ONLY,
-            (&value as *const libc::c_int).cast(),
-            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
-        )
-    };
-    if result == -1 {
-        return Err(std::io::Error::last_os_error());
+    let socket = Socket::new(
+        Domain::for_address(address),
+        Type::STREAM,
+        Some(Protocol::TCP),
+    )?;
+    if address.is_ipv6() {
+        socket.set_only_v6(ipv6_only)?;
     }
-    Ok(())
+    #[cfg(unix)]
+    socket.set_reuse_address(true)?;
+    socket.set_nonblocking(true)?;
+    socket.bind(&address.into())?;
+    socket.listen(511)?;
+    TcpListener::from_std(socket.into())
 }
 
 pub fn node_address(ip: IpAddr) -> String {
     ip.to_string()
 }
 
-fn errno_code(error: &std::io::Error) -> String {
-    match error.raw_os_error() {
+#[cfg(unix)]
+fn listen_error(error: &std::io::Error) -> (&'static str, i32) {
+    let code = match error.raw_os_error() {
         Some(libc::EADDRINUSE) => "EADDRINUSE",
         Some(libc::EADDRNOTAVAIL) => "EADDRNOTAVAIL",
         Some(libc::EACCES) => "EACCES",
@@ -181,6 +172,24 @@ fn errno_code(error: &std::io::Error) -> String {
             std::io::ErrorKind::NotFound => "ENOTFOUND",
             _ => "EINVAL",
         },
+    };
+    (code, -error.raw_os_error().unwrap_or(0))
+}
+
+#[cfg(windows)]
+fn listen_error(error: &std::io::Error) -> (&'static str, i32) {
+    const WSAEACCES: i32 = 10013;
+    const WSAEAFNOSUPPORT: i32 = 10047;
+    const WSAEADDRINUSE: i32 = 10048;
+    const WSAEADDRNOTAVAIL: i32 = 10049;
+    match error.raw_os_error() {
+        Some(WSAEADDRINUSE) => ("EADDRINUSE", -4091),
+        Some(WSAEADDRNOTAVAIL) => ("EADDRNOTAVAIL", -4090),
+        Some(WSAEACCES) => ("EACCES", -4092),
+        Some(WSAEAFNOSUPPORT) => ("EAFNOSUPPORT", -4089),
+        _ => match error.kind() {
+            std::io::ErrorKind::NotFound => ("ENOTFOUND", -3008),
+            _ => ("EINVAL", -4071),
+        },
     }
-    .to_owned()
 }

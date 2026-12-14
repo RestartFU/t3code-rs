@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -204,15 +203,15 @@ impl Shared {
             std::process::id(),
             self.temp_counter.fetch_add(1, Ordering::Relaxed)
         ));
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temp)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(&temp)?;
         let written = file
             .write_all(contents.as_bytes())
             .and_then(|()| file.sync_all())
-            .and_then(|()| std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600)));
+            .and_then(|()| restrict(&temp));
         drop(file);
         let linked = written.and_then(|()| std::fs::hard_link(&temp, &path));
         let _ = std::fs::remove_file(&temp);
@@ -222,6 +221,17 @@ impl Shared {
             Err(error) => Err(error),
         }
     }
+}
+
+#[cfg(unix)]
+fn restrict(path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+}
+
+#[cfg(not(unix))]
+fn restrict(_path: &std::path::Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 pub fn now_ms() -> i64 {
