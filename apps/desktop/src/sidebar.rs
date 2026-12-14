@@ -1,5 +1,5 @@
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Div, FontWeight, Hsla, SharedString, Stateful,
+    div, prelude::*, px, svg, AnyElement, Context, Div, FontWeight, Hsla, SharedString, Stateful,
 };
 
 use crate::assets::Icon;
@@ -32,7 +32,13 @@ fn status_icon(icon: ThreadStatusIcon) -> Icon {
     }
 }
 
-fn icon_button(id: &'static str, icon: Icon, size: f32, theme: &Theme) -> Stateful<Div> {
+fn icon_button(
+    id: &'static str,
+    icon: Icon,
+    size: f32,
+    color: Hsla,
+    theme: &Theme,
+) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -42,9 +48,8 @@ fn icon_button(id: &'static str, icon: Icon, size: f32, theme: &Theme) -> Statef
         .size(px(size))
         .rounded_md()
         .cursor_pointer()
-        .text_color(theme.sidebar_muted)
         .hover(|style| style.bg(theme.row_hover))
-        .child(icon.render(px(16.)).text_color(theme.sidebar_muted))
+        .child(icon.render(px(16.)).text_color(color))
 }
 
 fn header(theme: &Theme) -> Div {
@@ -55,7 +60,13 @@ fn header(theme: &Theme) -> Div {
         .h(HEADER_HEIGHT)
         .px(px(10.))
         .gap(px(12.))
-        .child(icon_button("toggle-sidebar", Icon::PanelLeft, 28., theme))
+        .child(icon_button(
+            "toggle-sidebar",
+            Icon::PanelLeftClose,
+            28.,
+            theme.muted_foreground,
+            theme,
+        ))
         .child(
             div()
                 .text_size(px(15.))
@@ -86,11 +97,31 @@ fn search_row(theme: &Theme) -> Div {
                 .cursor_pointer()
                 .text_size(px(14.))
                 .text_color(theme.sidebar_muted)
-                .child(Icon::Search.render(px(16.)).text_color(theme.sidebar_muted))
+                .child(Icon::Search.render(px(16.)).text_color(theme.sidebar_icon))
                 .child("Search"),
         )
-        .child(icon_button("add-project", Icon::Folder, 28., theme))
-        .child(icon_button("new-thread", Icon::SquarePen, 28., theme))
+        .child(icon_button(
+            "add-project",
+            Icon::Folder,
+            28.,
+            theme.sidebar_icon,
+            theme,
+        ))
+        .child(icon_button(
+            "new-thread",
+            Icon::SquarePen,
+            28.,
+            theme.sidebar_icon,
+            theme,
+        ))
+}
+
+pub fn provider_icon(instance_id: &str) -> Icon {
+    match instance_id {
+        "codex" | "openai" => Icon::ProviderOpenAI,
+        "claudeAgent" | "claude" => Icon::ProviderClaude,
+        _ => Icon::Bot,
+    }
 }
 
 pub fn machine_icon(machine: Option<&str>) -> Icon {
@@ -102,22 +133,36 @@ pub fn machine_icon(machine: Option<&str>) -> Icon {
     }
 }
 
-pub fn project_badge(monogram: &SharedString, color: &'static str, theme: &Theme) -> Div {
+pub fn project_badge(
+    monogram: &SharedString,
+    color: &'static str,
+    size: f32,
+    theme: &Theme,
+) -> Div {
     let color = theme.project_color(color);
-    div()
+    let tile = div()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(16.))
-        .rounded(px(4.))
+        .size(px(size))
+        .rounded(px(size / 4.))
         .bg(Theme::with_alpha(color, 0.14))
-        .text_color(color)
-        .font_family(MONO_FONT)
-        .font_weight(FontWeight::BOLD)
-        .text_size(px(8.5))
-        .line_height(px(16.))
-        .child(monogram.clone())
+        .text_color(color);
+    match crate::monogram::supported(monogram) {
+        true => tile.child(
+            svg()
+                .path(crate::monogram::asset_path(monogram))
+                .size(px(size))
+                .text_color(color),
+        ),
+        false => tile
+            .font_family(MONO_FONT)
+            .font_weight(FontWeight::BOLD)
+            .text_size(px(size * 8.25 / 16.))
+            .line_height(px(size))
+            .child(monogram.clone()),
+    }
 }
 
 fn time_or_status(row: &SidebarRow, theme: &Theme) -> AnyElement {
@@ -181,24 +226,25 @@ fn card_row(row: &SidebarRow, active: bool, theme: &Theme) -> Stateful<Div> {
     let top = div()
         .flex()
         .items_center()
-        .h(px(20.))
+        .h(px(16.))
         .gap(px(6.))
         .min_w_0()
         .child(project_badge(
             &row.project_monogram,
             row.project_color,
+            16.,
             theme,
         ))
         .children(row.pinned.then(|| {
             Icon::Pin
-                .render(px(14.))
+                .render(px(12.))
                 .text_color(Theme::with_alpha(theme.sidebar_muted, 0.65))
         }))
         .child(
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(13.))
+                .text_size(px(12.))
                 .text_color(theme.secondary_label)
                 .child(row.project_name.clone()),
         )
@@ -207,7 +253,7 @@ fn card_row(row: &SidebarRow, active: bool, theme: &Theme) -> Stateful<Div> {
     let middle = div()
         .flex()
         .items_center()
-        .mt(px(4.))
+        .mt(px(6.))
         .h(px(20.))
         .min_w_0()
         .child(
@@ -278,14 +324,19 @@ fn card_row(row: &SidebarRow, active: bool, theme: &Theme) -> Stateful<Div> {
     if row.issues > 0 {
         bottom = bottom.child(Icon::CircleDot.render(px(12.)).text_color(theme.icon_muted));
     }
-    bottom = bottom.child(Icon::Sparkles.render(px(16.)).text_color(theme.icon_muted));
+    bottom = bottom.child(
+        provider_icon(&row.provider)
+            .render(px(14.))
+            .text_color(Theme::with_alpha(theme.secondary_label, 0.6)),
+    );
     row_surface(row, active, theme).child(
         div()
             .flex()
             .flex_col()
             .h(CARD_HEIGHT)
             .px(px(10.))
-            .py(px(8.))
+            .pt(px(10.))
+            .pb(px(8.))
             .child(top)
             .child(middle)
             .child(bottom),
@@ -345,11 +396,16 @@ fn shelf_header(
         .rounded_md()
         .cursor_pointer()
         .hover(|style| style.bg(theme.row_hover))
-        .text_size(px(13.))
+        .text_size(px(12.))
         .text_color(theme.sidebar_muted)
-        .child(div().flex_1().child(section.kind.label()))
+        .child(
+            div()
+                .flex_1()
+                .font_weight(FontWeight::MEDIUM)
+                .child(section.kind.label()),
+        )
         .child(div().child(section.total.to_string()))
-        .child(chevron.render(px(12.)).text_color(theme.icon_muted))
+        .child(chevron.render(px(12.)).text_color(theme.sidebar_muted))
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_section(kind, cx)));
     if first_shelf {
         header.mt_auto().into_any_element()
@@ -401,15 +457,34 @@ fn footer(theme: &Theme) -> Div {
         .items_center()
         .gap(px(4.))
         .p(px(8.))
-        .child(icon_button("settings", Icon::Settings, 32., theme))
         .child(icon_button(
-            "pull-requests",
-            Icon::GitPullRequest,
+            "settings",
+            Icon::Settings,
             32.,
+            theme.sidebar_icon,
             theme,
         ))
-        .child(icon_button("issues", Icon::CircleDot, 32., theme))
-        .child(icon_button("usage", Icon::ChartNoAxesColumn, 32., theme))
+        .child(icon_button(
+            "pull-requests",
+            Icon::GitPullRequestArrow,
+            32.,
+            theme.sidebar_icon,
+            theme,
+        ))
+        .child(icon_button(
+            "issues",
+            Icon::CircleDot,
+            32.,
+            theme.sidebar_icon,
+            theme,
+        ))
+        .child(icon_button(
+            "usage",
+            Icon::ChartNoAxesColumn,
+            32.,
+            theme.sidebar_icon,
+            theme,
+        ))
 }
 
 pub fn render(

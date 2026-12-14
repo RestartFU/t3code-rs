@@ -5871,6 +5871,7 @@ dependencies = [
  "t3-shell-model",
  "t3-thread-model",
  "tokio",
+ "ttf-parser",
  "unicode-segmentation",
  "url",
  "uuid",

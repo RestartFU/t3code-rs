@@ -58,6 +58,7 @@ pub struct SidebarRow {
     pub environment: Option<SharedString>,
     pub machine: Option<SharedString>,
     pub model: SharedString,
+    pub provider: SharedString,
     pub runtime_mode: SharedString,
     pub branch: Option<SharedString>,
     pub time: SharedString,
@@ -112,6 +113,8 @@ pub struct ThreadView {
     pub title: SharedString,
     pub entries: Vec<TimelineEntry>,
     pub model_label: SharedString,
+    pub model_unavailable: bool,
+    pub provider: SharedString,
     pub runtime_mode: SharedString,
     pub branch: Option<SharedString>,
 }

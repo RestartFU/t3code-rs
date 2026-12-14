@@ -106,6 +106,7 @@ fn row(
             .then(|| SharedString::from(environment.label.to_owned())),
         machine: environment.machine.map(|machine| machine.to_owned().into()),
         model: thread.model_selection.model.clone().into(),
+        provider: thread.model_selection.instance_id.clone().into(),
         runtime_mode: thread.runtime_mode.clone().into(),
         branch: thread.branch.clone().map(SharedString::from),
         time: sidebar_time_label(state.timestamp, now_ms).into(),

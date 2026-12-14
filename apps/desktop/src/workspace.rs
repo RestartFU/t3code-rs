@@ -150,6 +150,7 @@ impl Workspace {
                     project_monogram: row.project_monogram.clone(),
                     project_color: row.project_color,
                     model_label: row.model.clone(),
+                    provider: row.provider.clone(),
                     runtime_mode: row.runtime_mode.clone(),
                     title: row.title.clone(),
                     branch: row.branch.clone(),

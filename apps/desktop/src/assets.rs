@@ -73,6 +73,17 @@ icons! {
     PanelBottom => "panel-bottom",
     Server => "server",
     SquareMenu => "square-menu",
+    ProviderClaude => "provider-claude",
+    ProviderOpenAI => "provider-openai",
+    EmptyCardLeftFill => "empty-card-left-fill",
+    EmptyCardLeftStroke => "empty-card-left-stroke",
+    EmptyCardRightFill => "empty-card-right-fill",
+    EmptyCardRightStroke => "empty-card-right-stroke",
+    PanelLeftClose => "panel-left-close",
+    GitPullRequestArrow => "git-pull-request-arrow",
+    GitPullRequestDraft => "git-pull-request-draft",
+    GitPullRequestClosed => "git-pull-request-closed",
+    GitMerge => "git-merge",
     X => "x",
 }
 
@@ -86,6 +97,9 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some(text) = crate::monogram::text_from_path(path) {
+            return Ok(crate::monogram::svg(&text).map(|svg| Cow::Owned(svg.into_bytes())));
+        }
         Ok(Icon::bytes(path).map(Cow::Borrowed))
     }
 

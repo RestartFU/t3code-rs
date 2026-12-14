@@ -29,6 +29,9 @@ pub struct Theme {
     pub row_selected: Hsla,
     pub secondary_label: Hsla,
     pub icon_muted: Hsla,
+    pub sidebar_icon: Hsla,
+    pub main_foreground: Hsla,
+    pub send_idle: Hsla,
     pub status: StatusColors,
 }
 
@@ -42,7 +45,16 @@ pub struct StatusColors {
     pub failed: Hsla,
 }
 
+#[cfg(target_os = "macos")]
+pub const UI_FONT: &str = ".SystemUIFont";
+#[cfg(not(target_os = "macos"))]
 pub const UI_FONT: &str = "Inter";
+
+#[cfg(target_os = "macos")]
+pub const MONO_FONT: &str = "Menlo";
+#[cfg(target_os = "windows")]
+pub const MONO_FONT: &str = "Consolas";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub const MONO_FONT: &str = "Liberation Mono";
 
 pub const SIDEBAR_WIDTH: Pixels = px(256.);
@@ -68,20 +80,23 @@ impl Theme {
             primary: rgb(0x346bf1).into(),
             primary_foreground: rgb(0xffffff).into(),
             muted: rgba(0xffffff08).into(),
-            muted_foreground: rgb(0x818181).into(),
-            accent: rgb(0x141414).into(),
-            border: rgb(0x191919).into(),
+            muted_foreground: rgb(0xa1a1a1).into(),
+            accent: rgba(0xffffff0a).into(),
+            border: rgba(0xffffff14).into(),
             input: rgba(0xffffff1c).into(),
-            message_surface: rgb(0x141414).into(),
+            message_surface: rgb(0x1e1e1e).into(),
             sidebar: rgb(0x000000).into(),
             sidebar_foreground: rgb(0xf1f3f7).into(),
             sidebar_muted: rgb(0xa3a3a3).into(),
-            sidebar_border: rgb(0x191919).into(),
+            sidebar_border: rgba(0xffffff14).into(),
             row_hover: rgb(0x131313).into(),
             row_active: rgb(0x1a1b1b).into(),
             row_selected: rgb(0x111111).into(),
             secondary_label: rgb(0x8f8f8f).into(),
-            icon_muted: rgb(0x818181).into(),
+            icon_muted: rgb(0xa1a1a1).into(),
+            sidebar_icon: rgb(0x8b8b8b).into(),
+            main_foreground: rgb(0xf5f5f5).into(),
+            send_idle: rgba(0xf7f7f71f).into(),
             status: StatusColors {
                 working: alpha(0x7dd3fc, 0.8),
                 approval: alpha(0xfcd34d, 0.9),
@@ -106,7 +121,7 @@ impl Theme {
             accent: rgb(0xf4f4f5).into(),
             border: rgb(0xe4e4e7).into(),
             input: rgb(0xd4d4d8).into(),
-            message_surface: rgb(0xf4f4f5).into(),
+            message_surface: rgb(0xebebed).into(),
             sidebar: rgb(0xfafafa).into(),
             sidebar_foreground: rgb(0x18181b).into(),
             sidebar_muted: rgb(0x71717b).into(),
@@ -116,6 +131,9 @@ impl Theme {
             row_selected: rgb(0xffffff).into(),
             secondary_label: rgb(0x71717b).into(),
             icon_muted: rgb(0x71717b).into(),
+            sidebar_icon: rgb(0x85868e).into(),
+            main_foreground: rgb(0x262626).into(),
+            send_idle: rgba(0x1919191f).into(),
             status: StatusColors {
                 working: rgb(0x0284c7).into(),
                 approval: rgb(0xd97706).into(),

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { chromium } from "playwright";
 
 const [base, credential, shellPath, outDir, title] = process.argv.slice(2);
@@ -41,5 +41,69 @@ for (const scheme of ["dark", "light"]) {
   await page.emulateMedia({ colorScheme: scheme });
   await page.waitForTimeout(1500);
   await page.screenshot({ path: `${outDir}/upstream-${scheme}.png` });
+  const dump = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    const resolve = (value) => {
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = "#010203";
+      context.fillStyle = value;
+      if (context.fillStyle === "#010203" && value.trim() !== "#010203") return null;
+      context.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+      return [r, g, b, Math.round((a / 255) * 1000) / 1000];
+    };
+    const probe = document.createElement("div");
+    document.body.appendChild(probe);
+    const tokens = {};
+    const root = getComputedStyle(document.documentElement);
+    for (const name of root) {
+      if (!name.startsWith("--")) continue;
+      probe.style.color = "";
+      probe.style.color = `var(${name})`;
+      const computed = getComputedStyle(probe).color;
+      if (!probe.style.color) continue;
+      const color = resolve(computed);
+      if (color) tokens[name] = color;
+    }
+    probe.remove();
+    const elements = [];
+    for (const element of document.querySelectorAll("body *")) {
+      const rect = element.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      if (rect.bottom < 0 || rect.top > innerHeight || rect.right < 0 || rect.left > innerWidth) continue;
+      const style = getComputedStyle(element);
+      if (style.visibility === "hidden" || style.display === "none" || Number(style.opacity) === 0) continue;
+      const text = [...element.childNodes]
+        .filter((node) => node.nodeType === Node.TEXT_NODE)
+        .map((node) => node.textContent.trim())
+        .join(" ")
+        .trim();
+      const background = resolve(style.backgroundColor);
+      const isSvg = element.tagName.toLowerCase() === "svg";
+      if (!text && !isSvg && (!background || background[3] === 0) && style.borderTopWidth === "0px") continue;
+      elements.push({
+        tag: element.tagName.toLowerCase(),
+        text,
+        slot: element.getAttribute("data-slot"),
+        className: typeof element.className === "string" ? element.className.slice(0, 160) : "",
+        rect: [rect.x, rect.y, rect.width, rect.height].map((v) => Math.round(v * 100) / 100),
+        fontSize: style.fontSize,
+        fontWeight: style.fontWeight,
+        lineHeight: style.lineHeight,
+        letterSpacing: style.letterSpacing,
+        fontFamily: style.fontFamily.slice(0, 60),
+        color: resolve(style.color),
+        background,
+        border: style.borderTopWidth === "0px" ? null : [style.borderTopWidth, resolve(style.borderTopColor)],
+        radius: style.borderTopLeftRadius,
+        opacity: style.opacity,
+        stroke: isSvg ? style.strokeWidth : undefined,
+      });
+    }
+    return { tokens, elements };
+  });
+  writeFileSync(`${outDir}/upstream-${scheme}.json`, JSON.stringify(dump, null, 1));
 }
 await browser.close();

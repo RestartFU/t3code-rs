@@ -1,10 +1,12 @@
-use gpui::{div, prelude::*, px, relative, AnyElement, Div, Entity, FontWeight, SharedString};
+use gpui::{
+    div, prelude::*, px, relative, AnyElement, Div, Entity, FontWeight, Hsla, SharedString,
+};
 
 use crate::assets::Icon;
 use crate::editor::Editor;
 use crate::model::{ConnectionState, ThreadView, TimelineEntry};
 use crate::sidebar;
-use crate::theme::{Theme, HEADER_HEIGHT, LANE_WIDTH, MONO_FONT};
+use crate::theme::{Appearance, Theme, HEADER_HEIGHT, LANE_WIDTH, MONO_FONT};
 use crate::workspace::{runtime_mode_label, DEFAULT_RUNTIME_MODE};
 
 pub const COMPOSER_PLACEHOLDER: &str = "Ask anything. @ files, $ skills, / commands";
@@ -14,23 +16,26 @@ fn header(thread: Option<&ThreadView>, connection: &ConnectionState, theme: &The
         Some(thread) => div()
             .flex()
             .items_center()
-            .gap(px(8.))
             .min_w_0()
-            .text_size(px(15.))
+            .text_size(px(14.))
+            .font_weight(FontWeight::MEDIUM)
             .child(sidebar::project_badge(
                 &thread.project_monogram,
                 thread.project_color,
+                14.,
                 theme,
             ))
             .child(
                 div()
                     .flex_none()
+                    .ml(px(6.))
                     .text_color(theme.muted_foreground)
                     .child(thread.project_name.clone()),
             )
             .child(
                 div()
-                    .px(px(4.))
+                    .px(px(12.))
+                    .font_weight(FontWeight::NORMAL)
                     .text_color(theme.muted_foreground)
                     .child("/"),
             )
@@ -65,12 +70,27 @@ fn header(thread: Option<&ThreadView>, connection: &ConnectionState, theme: &The
                 .text_color(theme.muted_foreground)
                 .child(label)
         }))
-        .child(toolbar_button("toggle-plan", Icon::SquareMenu, theme))
-        .child(toolbar_button("toggle-terminal", Icon::PanelBottom, theme))
-        .child(toolbar_button("toggle-panel", Icon::PanelRight, theme))
+        .child(toolbar_button(
+            "toggle-plan",
+            Icon::SquareMenu,
+            Theme::with_alpha(theme.foreground, 0.8),
+            theme,
+        ))
+        .child(toolbar_button(
+            "toggle-terminal",
+            Icon::PanelBottom,
+            Theme::with_alpha(theme.foreground, 0.8),
+            theme,
+        ))
+        .child(toolbar_button(
+            "toggle-panel",
+            Icon::PanelRight,
+            Theme::with_alpha(theme.foreground, 0.8),
+            theme,
+        ))
 }
 
-fn toolbar_button(id: &'static str, icon: Icon, theme: &Theme) -> impl IntoElement {
+fn toolbar_button(id: &'static str, icon: Icon, color: Hsla, theme: &Theme) -> impl IntoElement {
     div()
         .id(id)
         .flex()
@@ -80,7 +100,7 @@ fn toolbar_button(id: &'static str, icon: Icon, theme: &Theme) -> impl IntoEleme
         .rounded_md()
         .cursor_pointer()
         .hover(|style| style.bg(theme.accent))
-        .child(icon.render(px(16.)).text_color(theme.muted_foreground))
+        .child(icon.render(px(16.)).text_color(color))
 }
 
 fn lane(child: impl IntoElement) -> Div {
@@ -215,22 +235,55 @@ fn pill(label: SharedString, theme: &Theme) -> Div {
         )
 }
 
-fn model_picker(model: SharedString, theme: &Theme) -> Div {
+fn unavailable_badge(theme: &Theme) -> Div {
+    let background = match theme.appearance {
+        Appearance::Dark => Theme::with_alpha(theme.input, 0.32 * theme.input.a),
+        Appearance::Light => theme.background,
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .h(px(16.))
+        .px(px(3.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(theme.input)
+        .bg(background)
+        .text_size(px(10.))
+        .line_height(px(10.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.foreground)
+        .child("Unavailable")
+}
+
+fn model_picker(thread: Option<&ThreadView>, theme: &Theme) -> Div {
+    let (provider, model, unavailable) = match thread {
+        Some(thread) => (
+            thread.provider.clone(),
+            thread.model_label.clone(),
+            thread.model_unavailable,
+        ),
+        None => (SharedString::default(), "Choose model".into(), false),
+    };
     div()
         .flex()
         .items_center()
         .gap(px(6.))
-        .h(px(32.))
-        .px(px(8.))
-        .rounded_md()
-        .text_size(px(15.))
-        .text_color(theme.foreground)
+        .h(px(28.))
+        .px(px(9.))
+        .rounded(px(8.))
+        .text_size(px(14.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(Theme::with_alpha(theme.foreground, 0.8))
         .child(
-            Icon::Sparkles
+            sidebar::provider_icon(&provider)
                 .render(px(16.))
                 .text_color(theme.muted_foreground),
         )
         .child(model)
+        .children(unavailable.then(|| unavailable_badge(theme)))
 }
 
 fn composer(
@@ -239,9 +292,6 @@ fn composer(
     can_send: bool,
     theme: &Theme,
 ) -> Div {
-    let model = thread
-        .map(|thread| thread.model_label.clone())
-        .unwrap_or_else(|| "Model".into());
     let runtime = thread
         .map(|thread| thread.runtime_mode.clone())
         .filter(|mode| mode.as_ref() != DEFAULT_RUNTIME_MODE && !mode.is_empty())
@@ -273,14 +323,24 @@ fn composer(
             div()
                 .flex()
                 .items_center()
-                .gap(px(2.))
+                .gap(px(8.))
                 .px(px(8.))
                 .pb(px(8.))
-                .child(toolbar_button("attach", Icon::Paperclip, theme))
+                .child(toolbar_button(
+                    "attach",
+                    Icon::Paperclip,
+                    theme.muted_foreground,
+                    theme,
+                ))
                 .child(div().flex_1())
-                .child(model_picker(model, theme))
+                .child(model_picker(thread, theme))
                 .children(runtime.map(|runtime| pill(runtime, theme)))
-                .child(toolbar_button("voice", Icon::Mic, theme))
+                .child(toolbar_button(
+                    "voice",
+                    Icon::Mic,
+                    theme.muted_foreground,
+                    theme,
+                ))
                 .child(
                     div()
                         .id("send")
@@ -288,11 +348,14 @@ fn composer(
                         .items_center()
                         .justify_center()
                         .size(px(32.))
-                        .ml(px(4.))
                         .rounded_full()
                         .cursor_pointer()
-                        .bg(if can_send { theme.primary } else { theme.muted })
-                        .child(Icon::ArrowUp.render(px(16.)).text_color(if can_send {
+                        .bg(if can_send {
+                            theme.primary
+                        } else {
+                            theme.send_idle
+                        })
+                        .child(Icon::ArrowUp.render(px(14.)).text_color(if can_send {
                             theme.primary_foreground
                         } else {
                             theme.muted_foreground
@@ -316,22 +379,30 @@ fn composer(
     lane(div().flex().flex_col().child(card).children(branch)).pb(px(20.))
 }
 
-fn no_messages(theme: &Theme) -> Div {
+fn backdrop(icon: Icon, color: gpui::Hsla) -> impl IntoElement {
     div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .items_center()
-        .justify_center()
-        .gap(px(4.))
+        .absolute()
+        .left(px(-10.))
+        .top(px(-10.))
+        .child(icon.render(px(56.)).h(px(50.)).text_color(color))
+}
+
+fn no_messages(theme: &Theme) -> Div {
+    let media = div()
+        .relative()
+        .size(px(36.))
+        .child(backdrop(Icon::EmptyCardLeftFill, theme.card))
+        .child(backdrop(Icon::EmptyCardLeftStroke, theme.border))
+        .child(backdrop(Icon::EmptyCardRightFill, theme.card))
+        .child(backdrop(Icon::EmptyCardRightStroke, theme.border))
         .child(
             div()
+                .absolute()
+                .inset_0()
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(40.))
-                .mb(px(8.))
-                .rounded(px(10.))
+                .rounded(px(6.))
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.card)
@@ -340,19 +411,29 @@ fn no_messages(theme: &Theme) -> Div {
                         .render(px(18.))
                         .text_color(theme.foreground),
                 ),
-        )
+        );
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .pb(px(9.))
+        .child(media)
         .child(
             div()
-                .text_size(px(18.))
+                .mt(px(16.))
+                .text_size(px(17.))
                 .line_height(px(24.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.foreground)
+                .text_color(theme.main_foreground)
                 .child("No messages yet"),
         )
         .child(
             div()
-                .text_size(px(14.))
-                .line_height(px(20.))
+                .mt(px(4.))
+                .text_size(px(13.))
+                .line_height(px(18.))
                 .text_color(theme.muted_foreground)
                 .child("Send a message to start the conversation."),
         )

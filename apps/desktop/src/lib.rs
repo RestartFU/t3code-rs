@@ -3,6 +3,7 @@ pub mod backend;
 pub mod chat;
 pub mod editor;
 pub mod model;
+pub mod monogram;
 pub mod projection;
 pub mod sidebar;
 pub mod theme;
