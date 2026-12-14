@@ -5881,6 +5881,13 @@ name = "t3-frame-parts"
 version = "0.1.0"
 
 [[package]]
+name = "t3-provider-model"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "t3-rpc"
 version = "0.1.0"
 dependencies = [

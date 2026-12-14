@@ -66,6 +66,7 @@ pub fn server_config_input() -> Value {
         "workspaceSnapshotsOnDemand": true,
         "providerCatalogsOnDemand": true,
         "providerCatalogDigests": true,
+        "providerStatusDeltas": true,
         "discoveryDeltas": true,
         "checkStampDeltas": true,
     })
@@ -318,7 +319,7 @@ impl Supervisor {
     }
 }
 
-fn apply_config_event(current: &mut Option<Value>, event: Value) {
+pub fn apply_config_event(current: &mut Option<Value>, event: Value) {
     if event.get("type").and_then(Value::as_str) == Some("snapshot") {
         *current = Some(event);
         return;
@@ -333,11 +334,156 @@ fn apply_config_event(current: &mut Option<Value>, event: Value) {
                 snapshot["providers"] = providers.clone();
             }
         }
+        Some("providerStatusDeltas") => {
+            if let Some(Value::Array(deltas)) = payload.get("providers") {
+                let held = snapshot
+                    .get("providers")
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                snapshot["providers"] = Value::Array(apply_provider_deltas(held, deltas));
+            }
+        }
         Some("settingsUpdated") => {
             if let Some(settings) = payload.get("settings") {
                 snapshot["settings"] = settings.clone();
             }
         }
         _ => {}
+    }
+}
+
+pub fn apply_provider_deltas(held: &[Value], deltas: &[Value]) -> Vec<Value> {
+    fn instance(provider: &Value) -> Option<&str> {
+        provider.get("instanceId").and_then(Value::as_str)
+    }
+    deltas
+        .iter()
+        .filter_map(|delta| {
+            let base = held.iter().find(|provider| {
+                instance(provider).is_some() && instance(provider) == instance(delta)
+            });
+            let mut provider = delta.as_object()?.clone();
+            for (key, defaulted) in [("models", false), ("slashCommands", true), ("skills", true)] {
+                if provider.contains_key(key) {
+                    continue;
+                }
+                let list = match base {
+                    Some(base) => base
+                        .get(key)
+                        .cloned()
+                        .or_else(|| defaulted.then(|| Value::Array(Vec::new()))),
+                    None => None,
+                }?;
+                provider.insert(key.to_owned(), list);
+            }
+            Some(Value::Object(provider))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn provider(instance: &str, status: &str) -> Value {
+        json!({
+            "instanceId": instance,
+            "driver": instance,
+            "status": status,
+            "models": [{ "slug": format!("{instance}-model"), "name": "Model", "isCustom": false }],
+            "slashCommands": [{ "name": "review" }],
+            "skills": [],
+        })
+    }
+
+    fn snapshot(providers: Value) -> Option<Value> {
+        Some(
+            json!({ "version": 1, "type": "snapshot", "config": { "providers": providers, "settings": {} } }),
+        )
+    }
+
+    #[test]
+    fn deltas_keep_held_lists_they_leave_out() {
+        let codex = provider("codex", "ready");
+        let claude = provider("claudeAgent", "ready");
+        let mut current = snapshot(json!([codex, claude]));
+        apply_config_event(
+            &mut current,
+            json!({
+                "version": 1,
+                "type": "providerStatusDeltas",
+                "payload": { "providers": [
+                    { "instanceId": "claudeAgent", "driver": "claudeAgent", "status": "error" },
+                    { "instanceId": "codex", "driver": "codex", "status": "warning", "models": [] },
+                ] },
+            }),
+        );
+        let providers = &current.unwrap()["config"]["providers"];
+        assert_eq!(
+            providers,
+            &json!([
+                {
+                    "instanceId": "claudeAgent",
+                    "driver": "claudeAgent",
+                    "status": "error",
+                    "models": claude["models"],
+                    "slashCommands": claude["slashCommands"],
+                    "skills": [],
+                },
+                {
+                    "instanceId": "codex",
+                    "driver": "codex",
+                    "status": "warning",
+                    "models": [],
+                    "slashCommands": codex["slashCommands"],
+                    "skills": [],
+                },
+            ])
+        );
+    }
+
+    #[test]
+    fn a_delta_for_a_provider_never_held_needs_its_lists() {
+        let held = [provider("codex", "ready")];
+        let full = provider("cursor", "ready");
+        let rebuilt = apply_provider_deltas(
+            &held,
+            &[
+                json!({ "instanceId": "opencode", "driver": "opencode", "status": "ready" }),
+                full.clone(),
+            ],
+        );
+        assert_eq!(rebuilt, vec![full]);
+    }
+
+    #[test]
+    fn held_providers_without_catalog_lists_read_them_as_empty() {
+        let held = [json!({ "instanceId": "codex", "driver": "codex", "models": [] })];
+        let rebuilt = apply_provider_deltas(
+            &held,
+            &[json!({ "instanceId": "codex", "driver": "codex", "status": "error" })],
+        );
+        assert_eq!(
+            rebuilt,
+            vec![json!({
+                "instanceId": "codex",
+                "driver": "codex",
+                "status": "error",
+                "models": [],
+                "slashCommands": [],
+                "skills": [],
+            })]
+        );
+    }
+
+    #[test]
+    fn deltas_before_a_snapshot_are_ignored() {
+        let mut current = None;
+        apply_config_event(
+            &mut current,
+            json!({ "version": 1, "type": "providerStatusDeltas", "payload": { "providers": [] } }),
+        );
+        assert!(current.is_none());
     }
 }

@@ -17,7 +17,8 @@ async fn main() -> Result<()> {
         Some("reconnect") => reconnect(&args[1..]).await,
         Some("local") => local(&args[1..]).await,
         Some("seed") => seed(&args[1..]).await,
-        _ => bail!("usage: t3code-client reconnect <base-url> <pairing-credential> <bearer|dpop> <rounds> [stall-pid]\n       t3code-client local <t3-home> [daemon-path]\n       t3code-client seed <base-url> <pairing-credential> <workspace-dir> <shell-json-out>"),
+        Some("config") => config(&args[1..]).await,
+        _ => bail!("usage: t3code-client reconnect <base-url> <pairing-credential> <bearer|dpop> <rounds> [stall-pid]\n       t3code-client local <t3-home> [daemon-path]\n       t3code-client seed <base-url> <pairing-credential> <workspace-dir> <shell-json-out>\n       t3code-client config <base-url> <pairing-credential> <config-json-out>"),
     }
 }
 
@@ -151,6 +152,18 @@ async fn seed(args: &[String]) -> Result<()> {
         }
     }
     std::fs::write(out, serde_json::to_vec_pretty(&Value::Array(items))?)?;
+    Ok(())
+}
+
+async fn config(args: &[String]) -> Result<()> {
+    let [base, credential, out] = args else {
+        bail!("config <base-url> <pairing-credential> <config-json-out>");
+    };
+    let (supervisor, session) = connected(pair(base, credential, false).await?).await?;
+    tokio::time::sleep(Duration::from_secs(15)).await;
+    let config = supervisor.config.borrow().clone();
+    std::fs::write(out, serde_json::to_vec_pretty(&config)?)?;
+    session.close();
     Ok(())
 }
 

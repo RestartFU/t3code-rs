@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/t3-frame-parts", "crates/t3-rpc", "crates/t3-auth", "crates/t3-daemon", "crates/t3-client-core", "crates/t3-cli", "crates/t3-shell-model", "crates/t3-thread-model", "apps/desktop"]
+members = ["crates/t3-frame-parts", "crates/t3-rpc", "crates/t3-auth", "crates/t3-daemon", "crates/t3-client-core", "crates/t3-cli", "crates/t3-shell-model", "crates/t3-thread-model", "crates/t3-provider-model", "apps/desktop"]
 exclude = ["parity"]
 
 [workspace.package]
