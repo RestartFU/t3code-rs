@@ -16,7 +16,8 @@ async fn main() -> Result<()> {
     match args.first().map(String::as_str) {
         Some("reconnect") => reconnect(&args[1..]).await,
         Some("local") => local(&args[1..]).await,
-        _ => bail!("usage: t3code-client reconnect <base-url> <pairing-credential> <bearer|dpop> <rounds> [stall-pid]\n       t3code-client local <t3-home> [daemon-path]"),
+        Some("seed") => seed(&args[1..]).await,
+        _ => bail!("usage: t3code-client reconnect <base-url> <pairing-credential> <bearer|dpop> <rounds> [stall-pid]\n       t3code-client local <t3-home> [daemon-path]\n       t3code-client seed <base-url> <pairing-credential> <workspace-dir> <shell-json-out>"),
     }
 }
 
@@ -31,6 +32,126 @@ async fn pair(base: &str, credential: &str, dpop: bool) -> Result<Arc<Environmen
     )
     .await?;
     Ok(Arc::new(environment))
+}
+
+async fn connected(
+    environment: Arc<Environment>,
+) -> Result<(Supervisor, t3_client_core::rpc::Session)> {
+    let supervisor = Supervisor::start(environment);
+    let mut session = supervisor.session.clone();
+    let current = loop {
+        if let Some(current) = session.borrow_and_update().clone() {
+            break current;
+        }
+        tokio::time::timeout(Duration::from_secs(60), session.changed())
+            .await
+            .context("no session within 60 s")??;
+    };
+    Ok((supervisor, current))
+}
+
+fn id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+async fn seed(args: &[String]) -> Result<()> {
+    let [base, credential, workspace, out] = args else {
+        bail!("seed <base-url> <pairing-credential> <workspace-dir> <shell-json-out>");
+    };
+    let (_supervisor, session) = connected(pair(base, credential, false).await?).await?;
+    let dispatch = |command: Value| {
+        let session = session.clone();
+        async move {
+            session
+                .request("orchestration.dispatchCommand", command)
+                .await
+                .map_err(|error| anyhow::anyhow!("{error}"))
+        }
+    };
+    let mut projects = Vec::new();
+    for title in ["t3code-rs", "upstream"] {
+        let project_id = id();
+        session
+            .request(
+                "projects.mutate",
+                json!({
+                    "type": "project.create",
+                    "commandId": id(),
+                    "projectId": project_id,
+                    "title": title,
+                    "workspaceRoot": format!("{workspace}/{title}"),
+                    "createWorkspaceRootIfMissing": true,
+                }),
+            )
+            .await
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        projects.push(project_id);
+    }
+    let threads = [
+        (0, "Release checklist for 0.2", "pin"),
+        (0, "Serve the reconnect handshake in Rust", ""),
+        (0, "Port the sidebar thread list", ""),
+        (1, "Investigate slow git status on large repos", ""),
+        (0, "Headless screenshot harness", ""),
+        (0, "Fix DPoP replay markers", "settle"),
+        (0, "Measure reconnect timings", "settle"),
+    ];
+    for (project, title, action) in threads {
+        let thread_id = id();
+        dispatch(json!({
+            "type": "thread.create",
+            "commandId": id(),
+            "createdBy": "user",
+            "creationSource": "web",
+            "threadId": thread_id,
+            "projectId": projects[project],
+            "title": title,
+            "modelSelection": { "instanceId": "codex", "model": "gpt-5.4" },
+            "runtimeMode": "full-access",
+            "interactionMode": "default",
+            "branch": null,
+            "worktreePath": null,
+        }))
+        .await?;
+        match action {
+            "pin" => {
+                dispatch(json!({ "type": "thread.pin", "commandId": id(), "threadId": thread_id }))
+                    .await?;
+            }
+            "settle" => {
+                dispatch(
+                    json!({ "type": "thread.settle", "commandId": id(), "threadId": thread_id }),
+                )
+                .await?;
+            }
+            _ => {}
+        }
+    }
+    let mut shell = session.subscribe(
+        "orchestration.subscribeShell",
+        json!({ "requestCompletionMarker": true }),
+    )?;
+    let mut items = Vec::new();
+    loop {
+        match shell.events.recv().await {
+            Some(StreamEvent::Items(batch)) => {
+                let done = batch
+                    .iter()
+                    .any(|item| item.get("kind").and_then(Value::as_str) == Some("synchronized"));
+                items.extend(batch);
+                if done {
+                    break;
+                }
+            }
+            Some(StreamEvent::End(result)) => {
+                result?;
+                bail!("shell stream ended before it synchronized");
+            }
+            None => bail!("shell stream dropped"),
+        }
+    }
+    std::fs::write(out, serde_json::to_vec_pretty(&Value::Array(items))?)?;
+    Ok(())
 }
 
 async fn local(args: &[String]) -> Result<()> {

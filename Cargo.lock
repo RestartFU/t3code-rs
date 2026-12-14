@@ -5804,6 +5804,7 @@ dependencies = [
  "t3-client-core",
  "tokio",
  "url",
+ "uuid",
 ]
 
 [[package]]
