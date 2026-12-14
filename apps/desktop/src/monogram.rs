@@ -4,7 +4,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 const MONO_BOLD: &[u8] = include_bytes!("../assets/fonts/LiberationMono-Bold.ttf");
 const FONT_SIZE: f32 = 8.25;
-const BASELINE: f32 = 10.8;
+const BASELINE: f32 = 11.;
+const DEVICE_GRID: f32 = 0.5;
 
 fn face() -> Option<&'static ttf_parser::Face<'static>> {
     static FACE: std::sync::OnceLock<Option<ttf_parser::Face<'static>>> =
@@ -80,6 +81,12 @@ pub fn svg(text: &str) -> Option<String> {
         .map(|glyph| face.glyph_index(glyph))
         .collect::<Option<Vec<_>>>()?;
     let scale = FONT_SIZE / f32::from(face.units_per_em());
+    let cap_height = f32::from(face.capital_height().unwrap_or(0));
+    let scale_y = if cap_height > 0. {
+        ((cap_height * scale) / DEVICE_GRID).round() * DEVICE_GRID / cap_height
+    } else {
+        scale
+    };
     let natural: f32 = glyphs
         .iter()
         .map(|glyph| f32::from(face.glyph_hor_advance(*glyph).unwrap_or(0)))
@@ -102,7 +109,7 @@ pub fn svg(text: &str) -> Option<String> {
             path: &mut path,
             origin: pen,
             scale_x: scale * stretch,
-            scale_y: scale,
+            scale_y,
         };
         face.outline_glyph(glyph, &mut outline);
         pen += f32::from(face.glyph_hor_advance(glyph).unwrap_or(0)) * scale * stretch;

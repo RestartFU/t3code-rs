@@ -436,7 +436,7 @@ fn no_messages(theme: &Theme) -> Div {
         .flex_1()
         .items_center()
         .justify_center()
-        .pb(px(9.))
+        .pb(px(8.))
         .child(media)
         .child(
             div()
@@ -459,6 +459,7 @@ fn no_messages(theme: &Theme) -> Div {
 
 fn banner_button(label: String, theme: &Theme) -> Div {
     div()
+        .relative()
         .flex()
         .flex_none()
         .items_center()
@@ -468,27 +469,29 @@ fn banner_button(label: String, theme: &Theme) -> Div {
         .border_1()
         .border_color(theme.primary)
         .bg(theme.primary)
-        .shadow(vec![
-            BoxShadow {
-                color: Theme::with_alpha(theme.primary, 0.24),
-                offset: point(px(0.), px(1.)),
-                blur_radius: px(2.),
-                spread_radius: px(0.),
-                inset: false,
-            },
-            BoxShadow {
-                color: Theme::with_alpha(gpui::white(), 0.16),
-                offset: point(px(0.), px(1.)),
-                blur_radius: px(0.),
-                spread_radius: px(0.),
-                inset: true,
-            },
-        ])
+        .shadow(vec![BoxShadow {
+            color: Theme::with_alpha(theme.primary, 0.24),
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(2.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
         .text_xs_lh()
         .line_height(px(16.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.primary_foreground)
         .cursor_pointer()
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .rounded(px(7.))
+                .border_t_1()
+                .border_color(Theme::with_alpha(gpui::white(), 0.16)),
+        )
         .child(label)
 }
 

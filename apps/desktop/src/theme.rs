@@ -199,6 +199,10 @@ pub trait TextScale: gpui::Styled + Sized {
         self.text_size(px(12.)).line_height(px(16.))
     }
 
+    fn text_xs_block(self) -> Self {
+        self.text_xs_lh().relative().top(px(-0.5))
+    }
+
     fn text_sm_lh(self) -> Self {
         self.text_size(px(14.)).line_height(px(20.))
     }

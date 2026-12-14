@@ -186,7 +186,7 @@ fn time_or_status(row: &SidebarRow, theme: &Theme) -> AnyElement {
         }
         None => div()
             .flex_none()
-            .text_xs_lh()
+            .text_xs_block()
             .text_color(theme.secondary_label)
             .child(row.time.clone())
             .into_any_element(),
@@ -201,10 +201,14 @@ fn row_surface(row: &SidebarRow, active: bool, theme: &Theme) -> Stateful<Div> {
         .overflow_hidden()
         .cursor_pointer();
     if active && theme.appearance == Appearance::Light {
-        surface
-            .bg(theme.row_active)
-            .border_1()
-            .border_color(theme.border)
+        surface.relative().bg(theme.row_active).child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_md()
+                .border_1()
+                .border_color(Theme::with_alpha(theme.sidebar_border, 0.7)),
+        )
     } else if active {
         surface.bg(theme.row_active)
     } else {
@@ -247,7 +251,7 @@ fn card_row(row: &SidebarRow, active: bool, theme: &Theme) -> Stateful<Div> {
             div()
                 .min_w_0()
                 .truncate()
-                .text_xs_lh()
+                .text_xs_block()
                 .text_color(theme.secondary_label)
                 .child(row.project_name.clone()),
         )
@@ -289,7 +293,13 @@ fn card_row(row: &SidebarRow, active: bool, theme: &Theme) -> Stateful<Div> {
                         .render(px(14.))
                         .text_color(theme.icon_muted),
                 )
-                .child(div().min_w_0().truncate().child(environment.clone())),
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs_block()
+                        .child(environment.clone()),
+                ),
         );
     }
     bottom = bottom.child(div().flex_1());
@@ -404,10 +414,11 @@ fn shelf_header(
         .child(
             div()
                 .flex_1()
+                .text_xs_block()
                 .font_weight(FontWeight::MEDIUM)
                 .child(section.kind.label()),
         )
-        .child(div().child(section.total.to_string()))
+        .child(div().text_xs_block().child(section.total.to_string()))
         .child(chevron.render(px(12.)).text_color(theme.sidebar_muted))
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_section(kind, cx)));
     if first_shelf {
