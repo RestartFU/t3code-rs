@@ -5892,6 +5892,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "t3-thread-model"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "t3-shell-model",
+]
+
+[[package]]
 name = "taffy"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
