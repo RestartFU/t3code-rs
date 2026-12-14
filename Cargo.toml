@@ -30,3 +30,4 @@ t3-runtime = { path = "crates/t3-runtime" }
 [profile.release]
 lto = "thin"
 codegen-units = 1
+strip = true
