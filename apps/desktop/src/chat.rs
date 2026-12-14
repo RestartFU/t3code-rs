@@ -3,7 +3,9 @@ use gpui::{div, prelude::*, px, relative, AnyElement, Div, Entity, FontWeight, S
 use crate::assets::Icon;
 use crate::editor::Editor;
 use crate::model::{ConnectionState, ThreadView, TimelineEntry};
+use crate::sidebar;
 use crate::theme::{Theme, HEADER_HEIGHT, LANE_WIDTH, MONO_FONT};
+use crate::workspace::{runtime_mode_label, DEFAULT_RUNTIME_MODE};
 
 pub const COMPOSER_PLACEHOLDER: &str = "Ask anything. @ files, $ skills, / commands";
 
@@ -14,20 +16,28 @@ fn header(thread: Option<&ThreadView>, connection: &ConnectionState, theme: &The
             .items_center()
             .gap(px(8.))
             .min_w_0()
-            .text_size(px(14.))
-            .child(Icon::Folder.render(px(16.)).text_color(theme.icon_muted))
+            .text_size(px(15.))
+            .child(sidebar::project_badge(
+                &thread.project_monogram,
+                thread.project_color,
+                theme,
+            ))
             .child(
                 div()
                     .flex_none()
                     .text_color(theme.muted_foreground)
                     .child(thread.project_name.clone()),
             )
-            .child(div().text_color(theme.muted_foreground).child("/"))
+            .child(
+                div()
+                    .px(px(4.))
+                    .text_color(theme.muted_foreground)
+                    .child("/"),
+            )
             .child(
                 div()
                     .min_w_0()
                     .truncate()
-                    .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.foreground)
                     .child(thread.title.clone()),
             ),
@@ -44,10 +54,9 @@ fn header(thread: Option<&ThreadView>, connection: &ConnectionState, theme: &The
         .flex_none()
         .items_center()
         .h(HEADER_HEIGHT)
-        .px(px(20.))
-        .gap(px(8.))
-        .border_b_1()
-        .border_color(theme.border)
+        .pl(px(20.))
+        .pr(px(12.))
+        .gap(px(4.))
         .child(crumbs)
         .child(div().flex_1())
         .children(connection_label.map(|label| {
@@ -56,7 +65,8 @@ fn header(thread: Option<&ThreadView>, connection: &ConnectionState, theme: &The
                 .text_color(theme.muted_foreground)
                 .child(label)
         }))
-        .child(toolbar_button("toggle-terminal", Icon::Terminal, theme))
+        .child(toolbar_button("toggle-plan", Icon::SquareMenu, theme))
+        .child(toolbar_button("toggle-terminal", Icon::PanelBottom, theme))
         .child(toolbar_button("toggle-panel", Icon::PanelRight, theme))
 }
 
@@ -150,6 +160,22 @@ fn entry(entry: &TimelineEntry, theme: &Theme) -> AnyElement {
                 })),
         )
         .into_any_element(),
+        TimelineEntry::Working { label } => lane(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(28.))
+                .text_size(px(13.))
+                .text_color(theme.muted_foreground)
+                .child(
+                    Icon::CircleDashed
+                        .render(px(14.))
+                        .text_color(theme.icon_muted),
+                )
+                .child(label.clone()),
+        )
+        .into_any_element(),
         TimelineEntry::WorkedFor { label } => lane(
             div()
                 .flex()
@@ -189,13 +215,37 @@ fn pill(label: SharedString, theme: &Theme) -> Div {
         )
 }
 
-fn composer(thread: Option<&ThreadView>, editor: Option<Entity<Editor>>, theme: &Theme) -> Div {
+fn model_picker(model: SharedString, theme: &Theme) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(32.))
+        .px(px(8.))
+        .rounded_md()
+        .text_size(px(15.))
+        .text_color(theme.foreground)
+        .child(
+            Icon::Sparkles
+                .render(px(16.))
+                .text_color(theme.muted_foreground),
+        )
+        .child(model)
+}
+
+fn composer(
+    thread: Option<&ThreadView>,
+    editor: Option<Entity<Editor>>,
+    can_send: bool,
+    theme: &Theme,
+) -> Div {
     let model = thread
         .map(|thread| thread.model_label.clone())
         .unwrap_or_else(|| "Model".into());
     let runtime = thread
         .map(|thread| thread.runtime_mode.clone())
-        .unwrap_or_else(|| "Full access".into());
+        .filter(|mode| mode.as_ref() != DEFAULT_RUNTIME_MODE && !mode.is_empty())
+        .map(|mode| SharedString::from(runtime_mode_label(&mode)));
     let card = div()
         .flex()
         .flex_col()
@@ -207,9 +257,9 @@ fn composer(thread: Option<&ThreadView>, editor: Option<Entity<Editor>>, theme: 
         .child(
             div()
                 .px(px(16.))
-                .pt(px(14.))
+                .pt(px(16.))
                 .pb(px(6.))
-                .min_h(px(52.))
+                .min_h(px(70.))
                 .max_h(px(320.))
                 .text_size(px(14.))
                 .line_height(px(22.))
@@ -228,9 +278,8 @@ fn composer(thread: Option<&ThreadView>, editor: Option<Entity<Editor>>, theme: 
                 .pb(px(8.))
                 .child(toolbar_button("attach", Icon::Paperclip, theme))
                 .child(div().flex_1())
-                .child(pill(model, theme))
-                .child(pill("High".into(), theme))
-                .child(pill(runtime, theme))
+                .child(model_picker(model, theme))
+                .children(runtime.map(|runtime| pill(runtime, theme)))
                 .child(toolbar_button("voice", Icon::Mic, theme))
                 .child(
                     div()
@@ -242,12 +291,12 @@ fn composer(thread: Option<&ThreadView>, editor: Option<Entity<Editor>>, theme: 
                         .ml(px(4.))
                         .rounded_full()
                         .cursor_pointer()
-                        .bg(theme.primary)
-                        .child(
-                            Icon::ArrowUp
-                                .render(px(14.))
-                                .text_color(theme.primary_foreground),
-                        ),
+                        .bg(if can_send { theme.primary } else { theme.muted })
+                        .child(Icon::ArrowUp.render(px(16.)).text_color(if can_send {
+                            theme.primary_foreground
+                        } else {
+                            theme.muted_foreground
+                        })),
                 ),
         );
     let branch = thread
@@ -264,7 +313,49 @@ fn composer(thread: Option<&ThreadView>, editor: Option<Entity<Editor>>, theme: 
                 .child(Icon::GitBranch.render(px(12.)).text_color(theme.icon_muted))
                 .child(branch)
         });
-    lane(div().flex().flex_col().child(card).children(branch)).pb(px(12.))
+    lane(div().flex().flex_col().child(card).children(branch)).pb(px(20.))
+}
+
+fn no_messages(theme: &Theme) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .gap(px(4.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(40.))
+                .mb(px(8.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.card)
+                .child(
+                    Icon::MessageSquare
+                        .render(px(18.))
+                        .text_color(theme.foreground),
+                ),
+        )
+        .child(
+            div()
+                .text_size(px(18.))
+                .line_height(px(24.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.foreground)
+                .child("No messages yet"),
+        )
+        .child(
+            div()
+                .text_size(px(14.))
+                .line_height(px(20.))
+                .text_color(theme.muted_foreground)
+                .child("Send a message to start the conversation."),
+        )
 }
 
 fn empty_state(theme: &Theme) -> Div {
@@ -282,9 +373,11 @@ pub fn render(
     thread: Option<&ThreadView>,
     connection: &ConnectionState,
     editor: Option<Entity<Editor>>,
+    can_send: bool,
     theme: &Theme,
 ) -> Div {
     let body = match thread {
+        Some(thread) if thread.entries.is_empty() => no_messages(theme).into_any_element(),
         Some(thread) => div()
             .id("timeline")
             .flex()
@@ -306,5 +399,5 @@ pub fn render(
         .bg(theme.background)
         .child(header(thread, connection, theme))
         .child(body)
-        .child(composer(thread, editor, theme))
+        .child(composer(thread, editor, can_send, theme))
 }

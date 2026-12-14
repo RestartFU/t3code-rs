@@ -40,13 +40,25 @@ impl SectionKind {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EnvironmentInfo {
+    pub id: String,
+    pub label: String,
+    pub machine: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct SidebarRow {
     pub key: SharedString,
     pub thread_id: SharedString,
     pub title: SharedString,
     pub project_name: SharedString,
+    pub project_monogram: SharedString,
+    pub project_color: &'static str,
     pub environment: Option<SharedString>,
+    pub machine: Option<SharedString>,
+    pub model: SharedString,
+    pub runtime_mode: SharedString,
     pub branch: Option<SharedString>,
     pub time: SharedString,
     pub status: Option<StatusPill>,
@@ -87,11 +99,16 @@ pub enum TimelineEntry {
     WorkedFor {
         label: SharedString,
     },
+    Working {
+        label: SharedString,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct ThreadView {
     pub project_name: SharedString,
+    pub project_monogram: SharedString,
+    pub project_color: &'static str,
     pub title: SharedString,
     pub entries: Vec<TimelineEntry>,
     pub model_label: SharedString,

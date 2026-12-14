@@ -1,13 +1,21 @@
+use std::sync::Arc;
+
 use gpui::{div, prelude::*, Context, Entity, SharedString, Window};
 use t3_shell_model::store::ShellStore;
+use t3_thread_model::projection::ThreadProjection;
+use t3_thread_model::{
+    derive_thread_view, message_dispatch_command, SendMessage, TimelineUiState,
+    DISPATCH_COMMAND_METHOD,
+};
 
 use crate::backend::{Command, Update};
 use crate::chat;
 use crate::editor::{Editor, EditorEvent};
-use crate::model::{ConnectionState, SectionKind, SidebarModel, ThreadView};
+use crate::model::{ConnectionState, EnvironmentInfo, SectionKind, SidebarModel, ThreadView};
 use crate::projection::{self, Shelves};
 use crate::sidebar;
 use crate::theme::{Theme, SIDEBAR_WIDTH, UI_FONT};
+use crate::timeline;
 
 pub struct Workspace {
     pub sidebar: SidebarModel,
@@ -17,26 +25,23 @@ pub struct Workspace {
     pub sidebar_width: gpui::Pixels,
     pub error: Option<SharedString>,
     pub store: ShellStore,
-    pub environment: Option<(String, String)>,
+    pub environment: Option<EnvironmentInfo>,
     pub shelves: Shelves,
     pub clock: fn() -> i64,
     pub commands: Option<tokio::sync::mpsc::UnboundedSender<Command>>,
-    pub thread_items: Vec<serde_json::Value>,
+    pub projection: Option<Arc<ThreadProjection>>,
+    pub timeline_ui: TimelineUiState,
     pub editor: Option<Entity<Editor>>,
     next_request: u64,
 }
 
 pub fn message_dispatch(thread_id: &str, text: &str) -> serde_json::Value {
-    serde_json::json!({
-        "type": "message.dispatch",
-        "commandId": uuid::Uuid::new_v4().to_string(),
-        "createdBy": "user",
-        "creationSource": "web",
-        "threadId": thread_id,
-        "messageId": uuid::Uuid::new_v4().to_string(),
-        "text": text,
-        "attachments": [],
-        "dispatchMode": { "type": "start_immediately" },
+    message_dispatch_command(&SendMessage {
+        command_id: uuid::Uuid::new_v4().to_string(),
+        thread_id: thread_id.into(),
+        message_id: uuid::Uuid::new_v4().to_string(),
+        text: text.into(),
+        ..Default::default()
     })
 }
 
@@ -45,6 +50,18 @@ pub fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as i64)
         .unwrap_or(0)
+}
+
+pub const DEFAULT_RUNTIME_MODE: &str = "full-access";
+
+pub fn runtime_mode_label(mode: &str) -> &'static str {
+    match mode {
+        "approval-required" => "Supervised",
+        "auto-accept-edits" => "Auto-accept edits",
+        "auto" => "Auto",
+        "full-access" => "Full access",
+        _ => "Supervised",
+    }
 }
 
 impl Workspace {
@@ -61,7 +78,8 @@ impl Workspace {
             shelves: Shelves::default(),
             clock: now_ms,
             commands: None,
-            thread_items: Vec::new(),
+            projection: None,
+            timeline_ui: TimelineUiState::default(),
             editor: None,
             next_request: 0,
         }
@@ -77,6 +95,15 @@ impl Workspace {
             editor.selection_color = Theme::with_alpha(theme.primary, 0.3);
             editor
         });
+        let mut was_empty = true;
+        cx.observe(&editor, move |_, editor, cx| {
+            let empty = editor.read(cx).is_empty();
+            if empty != was_empty {
+                was_empty = empty;
+                cx.notify();
+            }
+        })
+        .detach();
         cx.subscribe(&editor, |this, _, event: &EditorEvent, cx| match event {
             EditorEvent::Submit(text) => this.send_message(text.clone(), cx),
         })
@@ -91,20 +118,21 @@ impl Workspace {
         self.next_request += 1;
         let _ = commands.send(Command::Request {
             id: self.next_request,
-            method: "orchestration.dispatchCommand".into(),
+            method: DISPATCH_COMMAND_METHOD.into(),
             payload: message_dispatch(&thread_id, &text),
         });
         cx.notify();
     }
 
     pub fn refresh(&mut self) {
-        let Some((id, label)) = &self.environment else {
+        let Some(environment) = &self.environment else {
             return;
         };
         self.sidebar = projection::sidebar(
             &projection::Environment {
-                id,
-                label,
+                id: &environment.id,
+                label: &environment.label,
+                machine: environment.machine.as_deref(),
                 store: &self.store,
             },
             &self.shelves,
@@ -119,11 +147,34 @@ impl Workspace {
                 .find(|row| &row.key == key)
                 .map(|row| ThreadView {
                     project_name: row.project_name.clone(),
+                    project_monogram: row.project_monogram.clone(),
+                    project_color: row.project_color,
+                    model_label: row.model.clone(),
+                    runtime_mode: row.runtime_mode.clone(),
                     title: row.title.clone(),
                     branch: row.branch.clone(),
                     ..Default::default()
                 })
         });
+        self.refresh_timeline();
+    }
+
+    pub fn refresh_timeline(&mut self) {
+        let (Some(thread), Some(projection)) = (self.thread.as_mut(), self.projection.as_ref())
+        else {
+            return;
+        };
+        let view = derive_thread_view(projection, &self.timeline_ui, (self.clock)());
+        let workspace_root = projection.thread["worktreePath"]
+            .as_str()
+            .or_else(|| projection.thread["workspaceRoot"].as_str());
+        thread.entries = timeline::entries(&view.rows, workspace_root);
+        if let Some(model) = projection.thread["modelSelection"]["model"].as_str() {
+            thread.model_label = model.to_owned().into();
+        }
+        if let Some(mode) = projection.thread["runtimeMode"].as_str() {
+            thread.runtime_mode = mode.to_owned().into();
+        }
     }
 
     pub fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
@@ -147,19 +198,18 @@ impl Workspace {
                 self.connection = ConnectionState::Disconnected;
                 self.error = Some(error.into());
             }
-            Update::Environment { id, label } => {
-                self.environment = Some((id, label));
+            Update::Environment { id, label, machine } => {
+                self.environment = Some(EnvironmentInfo { id, label, machine });
                 self.refresh();
             }
             Update::ShellSubscribed { after } => self.store.begin_subscription(after),
-            Update::ThreadSubscribed { after, .. } => {
-                if after.is_none() {
-                    self.thread_items.clear();
-                }
-            }
-            Update::Thread { thread_id, items } => {
+            Update::Thread {
+                thread_id,
+                projection,
+            } => {
                 if self.active_thread_id().as_deref() == Some(thread_id.as_str()) {
-                    self.thread_items.extend(items);
+                    self.projection = projection;
+                    self.refresh();
                 }
             }
             Update::Response { .. } => {}
@@ -188,7 +238,7 @@ impl Workspace {
             return;
         }
         self.active = Some(key);
-        self.thread_items.clear();
+        self.projection = None;
         if let (Some(commands), Some(thread_id)) = (&self.commands, self.active_thread_id()) {
             let _ = commands.send(Command::OpenThread(thread_id.to_string()));
         }
@@ -211,6 +261,10 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
+        let can_send = self
+            .editor
+            .as_ref()
+            .is_some_and(|editor| !editor.read(cx).is_empty());
         let sidebar = sidebar::render(
             &self.sidebar,
             self.active.as_ref(),
@@ -229,6 +283,7 @@ impl Render for Workspace {
                 self.thread.as_ref(),
                 &self.connection,
                 self.editor.clone(),
+                can_send,
                 &theme,
             ))
     }

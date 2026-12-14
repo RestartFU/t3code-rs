@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use gpui::SharedString;
 use serde_json::Value;
+use t3_shell_model::project_identity::derive_project_identity;
 use t3_shell_model::store::ShellStore;
 use t3_shell_model::thread_list::{
     derive_thread_list_shelves, partition_thread_list, DeriveThreadListShelvesInput,
@@ -10,7 +11,7 @@ use t3_shell_model::thread_list::{
 use t3_shell_model::thread_shell::{EnvironmentShellInput, ThreadShells};
 use t3_shell_model::thread_sort::Row;
 use t3_shell_model::thread_status::{resolve_thread_row_state, ThreadRowInput};
-use t3_shell_model::time_label::relative_time;
+use t3_shell_model::time_label::sidebar_time_label;
 
 use crate::model::{SectionKind, SidebarModel, SidebarRow, SidebarSection, StatusPill};
 
@@ -56,6 +57,7 @@ impl Shelves {
 pub struct Environment<'a> {
     pub id: &'a str,
     pub label: &'a str,
+    pub machine: Option<&'a str>,
     pub store: &'a ShellStore,
 }
 
@@ -92,15 +94,21 @@ fn row(
         .find(|project| project.id == thread.project_id)
         .map(|project| project.title.clone())
         .unwrap_or_default();
+    let identity = derive_project_identity(&project_name);
     SidebarRow {
         key: key.into(),
         thread_id: thread.id.clone().into(),
         title: thread.title.clone().into(),
         project_name: project_name.into(),
+        project_monogram: identity.monogram.into(),
+        project_color: identity.color,
         environment: (!environment.label.is_empty())
             .then(|| SharedString::from(environment.label.to_owned())),
+        machine: environment.machine.map(|machine| machine.to_owned().into()),
+        model: thread.model_selection.model.clone().into(),
+        runtime_mode: thread.runtime_mode.clone().into(),
         branch: thread.branch.clone().map(SharedString::from),
-        time: relative_time(state.timestamp, now_ms).into(),
+        time: sidebar_time_label(state.timestamp, now_ms).into(),
         status: state.presentation.map(|presentation| StatusPill {
             icon: presentation.icon,
             tone: presentation.tone,

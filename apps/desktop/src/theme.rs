@@ -127,6 +127,33 @@ impl Theme {
         }
     }
 
+    pub fn project_color(&self, name: &str) -> Hsla {
+        let (dark, light) = match name {
+            "red" => (0xf87171, 0xdc2626),
+            "orange" => (0xfb923c, 0xea580c),
+            "amber" => (0xfbbf24, 0xd97706),
+            "yellow" => (0xfacc15, 0xca8a04),
+            "lime" => (0xa3e635, 0x65a30d),
+            "green" => (0x4ade80, 0x16a34a),
+            "emerald" => (0x34d399, 0x059669),
+            "teal" => (0x2dd4bf, 0x0d9488),
+            "cyan" => (0x22d3ee, 0x0891b2),
+            "sky" => (0x38bdf8, 0x0284c7),
+            "blue" => (0x60a5fa, 0x2563eb),
+            "indigo" => (0x818cf8, 0x4f46e5),
+            "violet" => (0xa78bfa, 0x7c3aed),
+            "purple" => (0xc084fc, 0x9333ea),
+            "fuchsia" => (0xe879f9, 0xc026d3),
+            "pink" => (0xf472b6, 0xdb2777),
+            "rose" => (0xfb7185, 0xe11d48),
+            _ => (0x9ca3af, 0x4b5563),
+        };
+        match self.appearance {
+            Appearance::Dark => rgb(dark).into(),
+            Appearance::Light => rgb(light).into(),
+        }
+    }
+
     pub fn with_alpha(color: Hsla, opacity: f32) -> Hsla {
         Hsla {
             a: color.a * opacity,

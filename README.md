@@ -16,8 +16,9 @@ behind that, the architecture and the order of work.
 | Part | State |
 | --- | --- |
 | `t3code-daemon` | Runs the upstream server behind a Rust front; serves the whole reconnect handshake in Rust |
-| Shared client core (`t3-client-core`) | Pairs (bearer and DPoP), connects, follows the server config and shell; reconnects in 15–40 ms. `t3code-client` drives it |
-| Desktop (GPUI) | Planned |
+| Shared client core (`t3-client-core`) | Pairs (bearer, DPoP, desktop bootstrap), connects, follows the server config and shell, and resumes streams from their last sequence; reconnects in 15–40 ms. `t3code-client` drives it |
+| Shell and thread models (`t3-shell-model`, `t3-thread-model`) | Upstream's sidebar grouping, status pills and shelves, and its thread stream, history merge and timeline rows, ported with their tests |
+| Desktop (GPUI) | Launches the daemon itself, shows the sidebar and the thread timeline, and sends messages. Settings, terminal, diffs and the right panel are next |
 | Mobile (SwiftUI and Compose over the Rust core) | Planned |
 
 ## The daemon today
@@ -86,6 +87,7 @@ up on `PATH`.
 cargo test                                      # Rust unit tests
 node --test tests/preload/preload.test.mjs      # the listen redirect and peer header
 tests/e2e/run.sh                                # daemon vs. upstream, real server from npm
+tests/visual/run.sh                             # upstream web UI vs. GPUI desktop, same seeded state
 parity/run.sh                                   # rust-anything record, diff and gate per ported unit
 ```
 

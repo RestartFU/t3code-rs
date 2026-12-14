@@ -66,6 +66,13 @@ icons! {
     Terminal => "terminal",
     Unplug => "unplug",
     UserRound => "user-round",
+    ChartNoAxesColumn => "chart-no-axes-column",
+    Cloud => "cloud",
+    MessageSquare => "message-square",
+    Monitor => "monitor",
+    PanelBottom => "panel-bottom",
+    Server => "server",
+    SquareMenu => "square-menu",
     X => "x",
 }
 
