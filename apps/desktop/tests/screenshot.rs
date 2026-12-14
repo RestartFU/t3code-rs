@@ -276,7 +276,13 @@ fn render(theme: Theme, name: &str) -> PathBuf {
         cx.set_global(theme);
     });
     let window = cx
-        .open_window(size(px(1100.), px(780.)), |_, cx| cx.new(|_| workspace()))
+        .open_window(size(px(1100.), px(780.)), |_, cx| {
+            cx.new(|cx| {
+                let mut workspace = workspace();
+                workspace.attach_editor(cx);
+                workspace
+            })
+        })
         .unwrap();
     cx.run_until_parked();
     let image = cx.capture_screenshot(window.into()).unwrap();

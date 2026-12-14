@@ -26,6 +26,7 @@ fn main() -> anyhow::Result<()> {
         .with_assets(Assets)
         .run(move |cx: &mut App| {
             load_fonts(cx).expect("bundled fonts load");
+            t3_desktop::editor::bind_keys(cx);
             cx.set_global(Theme::dark());
             let backend::Handle {
                 mut updates,
@@ -61,6 +62,7 @@ fn main() -> anyhow::Result<()> {
                         .detach();
                         let mut workspace = Workspace::new(SidebarModel::default());
                         workspace.commands = Some(commands);
+                        workspace.attach_editor(cx);
                         workspace
                     })
                 },

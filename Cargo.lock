@@ -5868,6 +5868,7 @@ dependencies = [
  "t3-client-core",
  "t3-shell-model",
  "tokio",
+ "unicode-segmentation",
  "url",
  "uuid",
 ]

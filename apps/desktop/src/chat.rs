@@ -1,6 +1,7 @@
-use gpui::{div, prelude::*, px, relative, AnyElement, Div, FontWeight, SharedString};
+use gpui::{div, prelude::*, px, relative, AnyElement, Div, Entity, FontWeight, SharedString};
 
 use crate::assets::Icon;
+use crate::editor::Editor;
 use crate::model::{ConnectionState, ThreadView, TimelineEntry};
 use crate::theme::{Theme, HEADER_HEIGHT, LANE_WIDTH, MONO_FONT};
 
@@ -188,7 +189,7 @@ fn pill(label: SharedString, theme: &Theme) -> Div {
         )
 }
 
-fn composer(thread: Option<&ThreadView>, theme: &Theme) -> Div {
+fn composer(thread: Option<&ThreadView>, editor: Option<Entity<Editor>>, theme: &Theme) -> Div {
     let model = thread
         .map(|thread| thread.model_label.clone())
         .unwrap_or_else(|| "Model".into());
@@ -209,9 +210,14 @@ fn composer(thread: Option<&ThreadView>, theme: &Theme) -> Div {
                 .pt(px(14.))
                 .pb(px(6.))
                 .min_h(px(52.))
+                .max_h(px(320.))
                 .text_size(px(14.))
+                .line_height(px(22.))
                 .text_color(theme.muted_foreground)
-                .child(COMPOSER_PLACEHOLDER),
+                .map(|field| match editor {
+                    Some(editor) => field.child(editor),
+                    None => field.child(COMPOSER_PLACEHOLDER),
+                }),
         )
         .child(
             div()
@@ -272,7 +278,12 @@ fn empty_state(theme: &Theme) -> Div {
         .child("Select a thread or start a new one")
 }
 
-pub fn render(thread: Option<&ThreadView>, connection: &ConnectionState, theme: &Theme) -> Div {
+pub fn render(
+    thread: Option<&ThreadView>,
+    connection: &ConnectionState,
+    editor: Option<Entity<Editor>>,
+    theme: &Theme,
+) -> Div {
     let body = match thread {
         Some(thread) => div()
             .id("timeline")
@@ -295,5 +306,5 @@ pub fn render(thread: Option<&ThreadView>, connection: &ConnectionState, theme: 
         .bg(theme.background)
         .child(header(thread, connection, theme))
         .child(body)
-        .child(composer(thread, theme))
+        .child(composer(thread, editor, theme))
 }

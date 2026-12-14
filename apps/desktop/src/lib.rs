@@ -1,6 +1,7 @@
 pub mod assets;
 pub mod backend;
 pub mod chat;
+pub mod editor;
 pub mod model;
 pub mod projection;
 pub mod sidebar;

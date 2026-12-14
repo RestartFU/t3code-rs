@@ -1,8 +1,9 @@
-use gpui::{div, prelude::*, Context, SharedString, Window};
+use gpui::{div, prelude::*, Context, Entity, SharedString, Window};
 use t3_shell_model::store::ShellStore;
 
 use crate::backend::{Command, Update};
 use crate::chat;
+use crate::editor::{Editor, EditorEvent};
 use crate::model::{ConnectionState, SectionKind, SidebarModel, ThreadView};
 use crate::projection::{self, Shelves};
 use crate::sidebar;
@@ -21,6 +22,22 @@ pub struct Workspace {
     pub clock: fn() -> i64,
     pub commands: Option<tokio::sync::mpsc::UnboundedSender<Command>>,
     pub thread_items: Vec<serde_json::Value>,
+    pub editor: Option<Entity<Editor>>,
+    next_request: u64,
+}
+
+pub fn message_dispatch(thread_id: &str, text: &str) -> serde_json::Value {
+    serde_json::json!({
+        "type": "message.dispatch",
+        "commandId": uuid::Uuid::new_v4().to_string(),
+        "createdBy": "user",
+        "creationSource": "web",
+        "threadId": thread_id,
+        "messageId": uuid::Uuid::new_v4().to_string(),
+        "text": text,
+        "attachments": [],
+        "dispatchMode": { "type": "start_immediately" },
+    })
 }
 
 pub fn now_ms() -> i64 {
@@ -45,7 +62,39 @@ impl Workspace {
             clock: now_ms,
             commands: None,
             thread_items: Vec::new(),
+            editor: None,
+            next_request: 0,
         }
+    }
+
+    pub fn attach_editor(&mut self, cx: &mut Context<Self>) {
+        let theme = cx.global::<Theme>().clone();
+        let editor = cx.new(|cx| {
+            let mut editor = Editor::new(chat::COMPOSER_PLACEHOLDER, cx);
+            editor.text_color = theme.foreground;
+            editor.placeholder_color = theme.muted_foreground;
+            editor.cursor_color = theme.foreground;
+            editor.selection_color = Theme::with_alpha(theme.primary, 0.3);
+            editor
+        });
+        cx.subscribe(&editor, |this, _, event: &EditorEvent, cx| match event {
+            EditorEvent::Submit(text) => this.send_message(text.clone(), cx),
+        })
+        .detach();
+        self.editor = Some(editor);
+    }
+
+    pub fn send_message(&mut self, text: String, cx: &mut Context<Self>) {
+        let (Some(commands), Some(thread_id)) = (&self.commands, self.active_thread_id()) else {
+            return;
+        };
+        self.next_request += 1;
+        let _ = commands.send(Command::Request {
+            id: self.next_request,
+            method: "orchestration.dispatchCommand".into(),
+            payload: message_dispatch(&thread_id, &text),
+        });
+        cx.notify();
     }
 
     pub fn refresh(&mut self) {
@@ -176,6 +225,11 @@ impl Render for Workspace {
             .text_color(theme.foreground)
             .bg(theme.background)
             .child(sidebar)
-            .child(chat::render(self.thread.as_ref(), &self.connection, &theme))
+            .child(chat::render(
+                self.thread.as_ref(),
+                &self.connection,
+                self.editor.clone(),
+                &theme,
+            ))
     }
 }

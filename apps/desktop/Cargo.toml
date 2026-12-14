@@ -16,6 +16,7 @@ t3-auth.workspace = true
 t3-client-core = { path = "../../crates/t3-client-core" }
 t3-shell-model = { path = "../../crates/t3-shell-model" }
 tokio.workspace = true
+unicode-segmentation = "1"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 gpui = "0.3"
