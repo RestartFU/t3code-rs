@@ -1,13 +1,19 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use gpui::{
-    px, Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, GlyphId, Hsla, LineLayout,
-    MissingGlyphSink, Pixels, PlatformTextSystem, RenderGlyphParams, ShapedGlyph, ShapedGlyphs,
-    Size, TextRenderingMode,
+    point, px, size, Bounds, DevicePixels, Font, FontId, FontMetrics, FontRun, FontStyle, GlyphId,
+    Hsla, IsZero, LineLayout, MissingGlyphSink, Pixels, PlatformTextSystem, RenderGlyphParams,
+    ShapedGlyph, ShapedGlyphs, Size, TextRenderingMode, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
 };
+use swash::scale::image::{Content, Image};
+use swash::scale::{Render, ScaleContext, Source, StrikeWith};
+use swash::zeno::{Format, Vector};
+
+use crate::assets::bundled_font;
 
 pub static ACTIVE: std::sync::OnceLock<Arc<DevicePixelAdvances>> = std::sync::OnceLock::new();
 
@@ -20,6 +26,9 @@ pub fn set_scale(scale: f32) {
 pub struct DevicePixelAdvances {
     inner: Arc<dyn PlatformTextSystem>,
     scale: AtomicU32,
+    faces: Mutex<HashMap<FontId, &'static [u8]>>,
+    images: Mutex<HashMap<RenderGlyphParams, Image>>,
+    context: Mutex<ScaleContext>,
 }
 
 impl DevicePixelAdvances {
@@ -27,7 +36,33 @@ impl DevicePixelAdvances {
         Self {
             inner,
             scale: AtomicU32::new(scale.to_bits()),
+            faces: Mutex::default(),
+            images: Mutex::default(),
+            context: Mutex::new(ScaleContext::new()),
         }
+    }
+
+    fn face(&self, font_id: FontId) -> Option<&'static [u8]> {
+        self.faces.lock().ok()?.get(&font_id).copied()
+    }
+
+    fn render(&self, params: &RenderGlyphParams, bytes: &'static [u8]) -> Option<Image> {
+        let font = swash::FontRef::from_index(bytes, 0)?;
+        let mut context = self.context.lock().ok()?;
+        let mut scaler = context
+            .builder(font)
+            .size(f32::from(params.font_size) * params.scale_factor)
+            .hint(false)
+            .build();
+        let offset = Vector::new(
+            params.subpixel_variant.x as f32 / SUBPIXEL_VARIANTS_X as f32 / params.scale_factor,
+            params.subpixel_variant.y as f32 / SUBPIXEL_VARIANTS_Y as f32 / params.scale_factor,
+        );
+        let glyph = u16::try_from(params.glyph_id.0).ok()?;
+        Render::new(&[Source::Bitmap(StrikeWith::ExactSize), Source::Outline])
+            .format(Format::Alpha)
+            .offset(offset)
+            .render(&mut scaler, glyph)
     }
 
     pub fn set_scale(&self, scale: f32) {
@@ -95,7 +130,14 @@ impl PlatformTextSystem for DevicePixelAdvances {
     }
 
     fn font_id(&self, descriptor: &Font) -> Result<FontId> {
-        self.inner.font_id(descriptor)
+        let font_id = self.inner.font_id(descriptor)?;
+        let italic = descriptor.style != FontStyle::Normal;
+        if let Some(font) = bundled_font(&descriptor.family, descriptor.weight.0, italic) {
+            if let Ok(mut faces) = self.faces.lock() {
+                faces.insert(font_id, font.bytes);
+            }
+        }
+        Ok(font_id)
     }
 
     fn prewarm_fonts(&self, font_ids: &[FontId]) {
@@ -119,7 +161,22 @@ impl PlatformTextSystem for DevicePixelAdvances {
     }
 
     fn glyph_raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
-        self.inner.glyph_raster_bounds(params)
+        let Some(bytes) = self.face(params.font_id).filter(|_| !params.is_emoji) else {
+            return self.inner.glyph_raster_bounds(params);
+        };
+        let Some(image) = self.render(params, bytes) else {
+            return Ok(Bounds::default());
+        };
+        let bounds = Bounds {
+            origin: point(image.placement.left.into(), (-image.placement.top).into()),
+            size: size(image.placement.width.into(), image.placement.height.into()),
+        };
+        if !bounds.is_zero() {
+            if let Ok(mut images) = self.images.lock() {
+                images.insert(params.clone(), image);
+            }
+        }
+        Ok(bounds)
     }
 
     fn rasterize_glyph(
@@ -127,7 +184,25 @@ impl PlatformTextSystem for DevicePixelAdvances {
         params: &RenderGlyphParams,
         raster_bounds: Bounds<DevicePixels>,
     ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
-        self.inner.rasterize_glyph(params, raster_bounds)
+        let Some(bytes) = self.face(params.font_id).filter(|_| !params.is_emoji) else {
+            return self.inner.rasterize_glyph(params, raster_bounds);
+        };
+        let cached = self
+            .images
+            .lock()
+            .ok()
+            .and_then(|mut images| images.remove(params));
+        let image = match cached {
+            Some(image) => image,
+            None => self
+                .render(params, bytes)
+                .context("no glyph image for nonempty raster bounds")?,
+        };
+        let data = match (image.content, params.subpixel_rendering) {
+            (Content::Mask, true) => image.data.iter().flat_map(|&a| [a, a, a, a]).collect(),
+            _ => image.data,
+        };
+        Ok((raster_bounds.size, data))
     }
 
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
@@ -139,7 +214,10 @@ impl PlatformTextSystem for DevicePixelAdvances {
     }
 
     fn recommended_rendering_mode(&self, font_id: FontId, font_size: Pixels) -> TextRenderingMode {
-        self.inner.recommended_rendering_mode(font_id, font_size)
+        match self.face(font_id) {
+            Some(_) => TextRenderingMode::Grayscale,
+            None => self.inner.recommended_rendering_mode(font_id, font_size),
+        }
     }
 
     fn glyph_dilation_for_color(&self, color: Hsla) -> u8 {

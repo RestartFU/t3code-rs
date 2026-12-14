@@ -1,6 +1,6 @@
 use gpui::{
-    div, prelude::*, px, relative, AnyElement, App, ClickEvent, Div, Entity, FontWeight, Hsla,
-    SharedString, Window,
+    div, point, prelude::*, px, relative, AnyElement, App, BoxShadow, ClickEvent, Div, Entity,
+    FontWeight, Hsla, SharedString, Window,
 };
 use t3_provider_model::{BannerVariant, ProviderStatusBanner};
 
@@ -105,6 +105,25 @@ fn toolbar_button(id: &'static str, icon: Icon, color: Hsla, theme: &Theme) -> i
         .cursor_pointer()
         .hover(|style| style.bg(theme.accent))
         .child(icon.render(px(16.)).text_color(color))
+}
+
+fn attach_button(theme: &Theme) -> impl IntoElement {
+    div()
+        .id("attach")
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(28.))
+        .rounded_md()
+        .cursor_pointer()
+        .hover(|style| style.bg(theme.accent))
+        .child(
+            Icon::Paperclip
+                .render(px(16.))
+                .relative()
+                .top(px(1.))
+                .text_color(theme.muted_foreground),
+        )
 }
 
 fn lane(child: impl IntoElement) -> Div {
@@ -330,12 +349,7 @@ fn composer(
                 .gap(px(8.))
                 .px(px(8.))
                 .pb(px(8.))
-                .child(toolbar_button(
-                    "attach",
-                    Icon::Paperclip,
-                    theme.muted_foreground,
-                    theme,
-                ))
+                .child(attach_button(theme))
                 .child(div().flex_1())
                 .child(model_picker(thread, theme))
                 .children(runtime.map(|runtime| pill(runtime, theme)))
@@ -359,7 +373,7 @@ fn composer(
                         } else {
                             theme.send_idle
                         })
-                        .child(Icon::ArrowUp.render(px(14.)).text_color(if can_send {
+                        .child(Icon::SendArrow.render(px(14.)).text_color(if can_send {
                             theme.primary_foreground
                         } else {
                             theme.muted_foreground
@@ -454,6 +468,22 @@ fn banner_button(label: String, theme: &Theme) -> Div {
         .border_1()
         .border_color(theme.primary)
         .bg(theme.primary)
+        .shadow(vec![
+            BoxShadow {
+                color: Theme::with_alpha(theme.primary, 0.24),
+                offset: point(px(0.), px(1.)),
+                blur_radius: px(2.),
+                spread_radius: px(0.),
+                inset: false,
+            },
+            BoxShadow {
+                color: Theme::with_alpha(gpui::white(), 0.16),
+                offset: point(px(0.), px(1.)),
+                blur_radius: px(0.),
+                spread_radius: px(0.),
+                inset: true,
+            },
+        ])
         .text_xs_lh()
         .line_height(px(16.))
         .font_weight(FontWeight::MEDIUM)
