@@ -64,6 +64,10 @@ echo "client core reconnecting while the server is stalled (round 1), through th
 "$client" reconnect http://127.0.0.1:3901 "$(pairing_credential 3901)" dpop 3 "$(server_pid 3901)" || status=$?
 echo "client core reconnecting while the server is stalled (round 1), direct:"
 "$client" reconnect http://127.0.0.1:3902 "$(pairing_credential 3902)" dpop 3 "$(server_pid 3902)" || status=$?
+echo "attach to a running upstream server that owns its home, the way upstream's CLI signs in:"
+"$client" attach "$work/direct-home" || status=$?
+echo "attach to a server behind the daemon that owns its home:"
+"$client" attach "$work/daemon-home" || status=$?
 echo "desktop launch: spawn the daemon with a desktop bootstrap, pair, synchronize the shell:"
 env -u T3CODE_MODE -u VITE_DEV_SERVER_URL -u T3CODE_DEV_AUTH_TOKEN -u NODE_OPTIONS -u T3CODE_HOME \
   PATH="$(dirname "$upstream"):$PATH" \

@@ -18,7 +18,8 @@ async fn main() -> Result<()> {
         Some("local") => local(&args[1..]).await,
         Some("seed") => seed(&args[1..]).await,
         Some("config") => config(&args[1..]).await,
-        _ => bail!("usage: t3code-client reconnect <base-url> <pairing-credential> <bearer|dpop> <rounds> [stall-pid]\n       t3code-client local <t3-home> [daemon-path]\n       t3code-client seed <base-url> <pairing-credential> <workspace-dir> <shell-json-out>\n       t3code-client config <base-url> <pairing-credential> <config-json-out>"),
+        Some("attach") => attach(&args[1..]).await,
+        _ => bail!("usage: t3code-client attach <t3-home>\n       t3code-client reconnect <base-url> <pairing-credential> <bearer|dpop> <rounds> [stall-pid]\n       t3code-client local <t3-home> [daemon-path]\n       t3code-client seed <base-url> <pairing-credential> <workspace-dir> <shell-json-out>\n       t3code-client config <base-url> <pairing-credential> <config-json-out>"),
     }
 }
 
@@ -186,6 +187,20 @@ async fn local(args: &[String]) -> Result<()> {
     )
     .await?;
     let paired = started.elapsed();
+    let projects = synchronized_projects(environment).await?;
+    println!(
+        "{}",
+        json!({
+            "backendReadyMs": ready.as_secs_f64() * 1000.0,
+            "pairedMs": paired.as_secs_f64() * 1000.0,
+            "shellSynchronizedMs": started.elapsed().as_secs_f64() * 1000.0,
+            "projects": projects,
+        })
+    );
+    Ok(())
+}
+
+async fn synchronized_projects(environment: Environment) -> Result<usize> {
     let supervisor = Supervisor::start(Arc::new(environment));
     let mut session = supervisor.session.clone();
     let current = loop {
@@ -214,7 +229,7 @@ async fn local(args: &[String]) -> Result<()> {
                     .iter()
                     .any(|item| item.get("kind").and_then(Value::as_str) == Some("synchronized"))
                 {
-                    break;
+                    return Ok(projects);
                 }
             }
             Some(StreamEvent::End(result)) => {
@@ -224,11 +239,30 @@ async fn local(args: &[String]) -> Result<()> {
             None => bail!("shell stream dropped"),
         }
     }
+}
+
+async fn attach(args: &[String]) -> Result<()> {
+    let [home] = args else {
+        bail!("attach <t3-home>");
+    };
+    let home = std::path::Path::new(home);
+    let started = Instant::now();
+    let server = t3_client_core::attach::running_server(home)
+        .await
+        .context("no running T3 Code server owns this home")?;
+    let session = t3_client_core::attach::issue_session(home, "t3code-rs client", "bot")?;
+    let environment = Environment::with_session(
+        server.origin.clone(),
+        session.token.clone(),
+        ClientInfo::desktop(),
+    )
+    .await?;
+    let projects = synchronized_projects(environment).await?;
     println!(
         "{}",
         json!({
-            "backendReadyMs": ready.as_secs_f64() * 1000.0,
-            "pairedMs": paired.as_secs_f64() * 1000.0,
+            "origin": server.origin.as_str(),
+            "serverVersion": server.server_version,
             "shellSynchronizedMs": started.elapsed().as_secs_f64() * 1000.0,
             "projects": projects,
         })

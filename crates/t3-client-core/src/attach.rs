@@ -59,10 +59,7 @@ fn parse_runtime_state(raw: &str) -> Option<RunningServer> {
     if state.get("version").and_then(Value::as_i64) != Some(1) {
         return None;
     }
-    let origin = state
-        .get("devUrl")
-        .or_else(|| state.get("origin"))
-        .and_then(Value::as_str)?;
+    let origin = state.get("origin").and_then(Value::as_str)?;
     Some(RunningServer {
         origin: url::Url::parse(origin).ok()?,
         pid: state.get("pid").and_then(Value::as_i64)?,
