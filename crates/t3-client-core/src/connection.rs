@@ -80,22 +80,7 @@ impl Environment {
         client_label: &str,
         client: ClientInfo,
     ) -> Result<Self> {
-        let http = Http::new(base)?;
-        let descriptor = http.descriptor().await?;
-        let environment_id = descriptor
-            .get("environmentId")
-            .and_then(Value::as_str)
-            .context("descriptor without environmentId")?
-            .to_owned();
-        let label = descriptor
-            .get("label")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let machine = descriptor
-            .pointer("/platform/machine")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        let (http, environment_id, label, machine) = Self::describe(base).await?;
         let token = http
             .exchange(
                 credential,
@@ -121,6 +106,42 @@ impl Environment {
             key,
             client,
         })
+    }
+
+    pub async fn with_session(base: url::Url, token: String, client: ClientInfo) -> Result<Self> {
+        let (http, environment_id, label, machine) = Self::describe(base).await?;
+        Ok(Self {
+            http,
+            environment_id,
+            label,
+            machine,
+            credential: Credential {
+                token,
+                scheme: Scheme::Bearer,
+            },
+            key: None,
+            client,
+        })
+    }
+
+    async fn describe(base: url::Url) -> Result<(Http, String, String, Option<String>)> {
+        let http = Http::new(base)?;
+        let descriptor = http.descriptor().await?;
+        let environment_id = descriptor
+            .get("environmentId")
+            .and_then(Value::as_str)
+            .context("descriptor without environmentId")?
+            .to_owned();
+        let label = descriptor
+            .get("label")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let machine = descriptor
+            .pointer("/platform/machine")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        Ok((http, environment_id, label, machine))
     }
 
     fn socket_url(&self, ticket: &str) -> url::Url {

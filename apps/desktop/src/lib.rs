@@ -3,6 +3,7 @@ pub mod backend;
 pub mod chat;
 pub mod chrome;
 pub mod editor;
+pub mod markdown;
 pub mod model;
 pub mod monogram;
 #[cfg(target_os = "linux")]

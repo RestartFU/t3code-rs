@@ -1,4 +1,8 @@
+use std::sync::Arc;
+
 use gpui::SharedString;
+
+use crate::markdown::{self, Document};
 pub use t3_shell_model::thread_status::{ThreadStatusIcon, ThreadStatusTone};
 
 #[derive(Clone, Debug)]
@@ -84,25 +88,49 @@ pub struct SidebarModel {
     pub sections: Vec<SidebarSection>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Disclosure {
+    Run(String),
+    Attempt(String),
+    Group(String),
+}
+
 #[derive(Clone, Debug)]
 pub enum TimelineEntry {
     User {
-        text: SharedString,
+        document: Document,
         time: SharedString,
     },
     Assistant {
-        text: SharedString,
+        document: Document,
     },
     Work {
         label: SharedString,
         detail: Option<SharedString>,
+        toggle: Option<(Disclosure, bool)>,
     },
     WorkedFor {
         label: SharedString,
+        toggle: Option<(Disclosure, bool)>,
     },
     Working {
         label: SharedString,
     },
+}
+
+impl TimelineEntry {
+    pub fn user(text: &str, time: impl Into<SharedString>) -> Self {
+        Self::User {
+            document: Arc::new(markdown::parse(text)),
+            time: time.into(),
+        }
+    }
+
+    pub fn assistant(text: &str) -> Self {
+        Self::Assistant {
+            document: Arc::new(markdown::parse(text)),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]

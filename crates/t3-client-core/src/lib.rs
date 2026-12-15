@@ -1,3 +1,4 @@
+pub mod attach;
 pub mod connection;
 pub mod dpop;
 pub mod frames;

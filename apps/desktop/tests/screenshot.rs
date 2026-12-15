@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use t3_desktop::assets::{load_fonts, Assets};
 use t3_desktop::model::{
-    ConnectionState, EnvironmentInfo, SectionKind, SidebarModel, TimelineEntry,
+    ConnectionState, Disclosure, EnvironmentInfo, SectionKind, SidebarModel, TimelineEntry,
 };
 use t3_desktop::theme::Theme;
 use t3_desktop::workspace::Workspace;
@@ -207,20 +207,22 @@ fn workspace() -> Workspace {
         thread.model_label = "GPT-5.4".into();
         thread.runtime_mode = "full-access".into();
         thread.entries = vec![
-            TimelineEntry::User {
-                text: "Answer the websocket ticket and upgrade from Rust while Node is busy.".into(),
-                time: "10:42".into(),
-            },
+            TimelineEntry::user(
+                "Answer the websocket ticket and upgrade from Rust while Node is busy.",
+                "10:42",
+            ),
             TimelineEntry::WorkedFor {
                 label: "Worked for 4m 12s".into(),
+                toggle: Some((Disclosure::Run("run-1".into()), false)),
             },
             TimelineEntry::Work {
                 label: "Ran".into(),
                 detail: Some("cargo test --workspace".into()),
+                toggle: None,
             },
-            TimelineEntry::Assistant {
-                text: "The daemon now issues tickets and accepts the socket itself. During a 15 s stall, the reconnect finished in 511 ms.".into(),
-            },
+            TimelineEntry::assistant(
+                "The daemon now issues tickets and accepts the socket itself. During a 15 s stall, the reconnect finished in **511 ms**.\n\n**What changed:**\n- The daemon answers `/ws` tickets itself.\n- Reconnects resume from the last acked frame.\n  1. Shell first\n  2. Then the open thread\n\n> Upstream still owns orchestration.\n\n```rust\nlet ticket = front.issue(session)?;\n```\n\nSee [the PR](https://example.com/pull/1) for details.",
+            ),
         ];
     }
     workspace
@@ -386,4 +388,19 @@ fn the_send_button_submits_the_composer() {
         }
     }
     assert!(sent, "no click in the composer's corner sent the message");
+}
+
+#[test]
+fn clicking_worked_for_expands_the_turn() {
+    let (app, mut window) = interactive();
+    let mut expanded = false;
+    for y in (60..500).step_by(4) {
+        window.simulate_click(point(px(700.), px(y as f32)), MouseButton::Left);
+        app.run_until_parked();
+        if window.read(|workspace, _| workspace.timeline_ui.expanded_run_ids.contains("run-1")) {
+            expanded = true;
+            break;
+        }
+    }
+    assert!(expanded, "no click on the timeline expanded the turn");
 }

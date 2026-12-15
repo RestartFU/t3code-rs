@@ -18,7 +18,9 @@ use crate::backend::{Command, Update};
 use crate::chat;
 use crate::chrome::{self, DragState};
 use crate::editor::{Editor, EditorEvent};
-use crate::model::{ConnectionState, EnvironmentInfo, SectionKind, SidebarModel, ThreadView};
+use crate::model::{
+    ConnectionState, Disclosure, EnvironmentInfo, SectionKind, SidebarModel, ThreadView,
+};
 use crate::projection::{self, Shelves};
 use crate::sidebar;
 use crate::theme::{Theme, SIDEBAR_WIDTH, UI_FONT};
@@ -31,6 +33,7 @@ pub struct Workspace {
     pub connection: ConnectionState,
     pub sidebar_width: gpui::Pixels,
     pub error: Option<SharedString>,
+    pub startup: Option<SharedString>,
     pub store: ShellStore,
     pub environment: Option<EnvironmentInfo>,
     pub shelves: Shelves,
@@ -91,6 +94,7 @@ impl Workspace {
             connection: ConnectionState::Disconnected,
             sidebar_width: SIDEBAR_WIDTH,
             error: None,
+            startup: None,
             store: ShellStore::new(),
             environment: None,
             shelves: Shelves::default(),
@@ -281,8 +285,24 @@ impl Workspace {
         }
     }
 
+    fn notice(&self) -> Option<chat::Notice> {
+        if self.connection == ConnectionState::Connected {
+            return None;
+        }
+        if let Some(error) = &self.error {
+            return Some(chat::Notice {
+                text: error.clone(),
+                error: true,
+            });
+        }
+        self.startup
+            .clone()
+            .map(|text| chat::Notice { text, error: false })
+    }
+
     pub fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
         match update {
+            Update::Preparing(label) => self.startup = Some(label.into()),
             Update::Connecting { attempt } => {
                 self.connection = if attempt == 0 && self.store.snapshot().is_none() {
                     ConnectionState::Connecting
@@ -303,6 +323,7 @@ impl Workspace {
                 self.error = Some(error.into());
             }
             Update::Environment { id, label, machine } => {
+                self.startup = None;
                 self.environment = Some(EnvironmentInfo { id, label, machine });
                 self.refresh();
             }
@@ -365,6 +386,19 @@ impl Workspace {
         }
     }
 
+    pub fn toggle_disclosure(&mut self, target: &Disclosure, cx: &mut Context<Self>) {
+        let (set, id) = match target {
+            Disclosure::Run(id) => (&mut self.timeline_ui.expanded_run_ids, id),
+            Disclosure::Attempt(id) => (&mut self.timeline_ui.expanded_attempt_ids, id),
+            Disclosure::Group(id) => (&mut self.timeline_ui.expanded_work_group_ids, id),
+        };
+        if !set.remove(id) {
+            set.insert(id.clone());
+        }
+        self.refresh_timeline();
+        cx.notify();
+    }
+
     pub fn toggle_section(&mut self, kind: SectionKind, cx: &mut Context<Self>) {
         self.shelves.toggle(kind);
         if self.environment.is_none() {
@@ -423,6 +457,9 @@ impl Render for Workspace {
         let actions = chat::Actions {
             dismiss_banner: std::rc::Rc::new(cx.listener(|this, _, _, cx| this.dismiss_banner(cx))),
             send: std::rc::Rc::new(cx.listener(|this, _, _, cx| this.send_from_composer(cx))),
+            toggle: std::rc::Rc::new(
+                cx.listener(|this, target: &Disclosure, _, cx| this.toggle_disclosure(target, cx)),
+            ),
         };
         div()
             .relative()
@@ -434,7 +471,10 @@ impl Render for Workspace {
             .children(sidebar)
             .child(chat::render(
                 self.thread.as_ref(),
-                &self.connection,
+                chat::Status {
+                    connection: &self.connection,
+                    notice: self.notice(),
+                },
                 self.editor.clone(),
                 can_send,
                 actions,

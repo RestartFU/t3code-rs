@@ -43,18 +43,29 @@ pub fn default_t3_home() -> PathBuf {
     t3_runtime::t3_home()
 }
 
-pub fn daemon_program() -> PathBuf {
-    let sibling = std::env::current_exe()
+pub fn daemon_program() -> Option<PathBuf> {
+    std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join(DAEMON)));
-    match sibling {
-        Some(path) if path.is_file() => path,
-        _ => PathBuf::from(DAEMON),
-    }
+        .and_then(|exe| exe.parent().map(|dir| dir.join(DAEMON)))
+        .filter(|path| path.is_file())
+        .or_else(|| t3_runtime::find_on_path(DAEMON))
+}
+
+pub enum Startup<'a> {
+    Downloading(&'a t3_runtime::Download),
+    Starting,
 }
 
 impl LocalBackend {
     pub async fn start(t3_home: &Path, daemon: Option<&Path>) -> Result<Self> {
+        Self::start_with(t3_home, daemon, |_| {}).await
+    }
+
+    pub async fn start_with(
+        t3_home: &Path,
+        daemon: Option<&Path>,
+        mut progress: impl FnMut(Startup),
+    ) -> Result<Self> {
         let port = free_port()?;
         let secret = format!(
             "{}{}",
@@ -72,12 +83,20 @@ impl LocalBackend {
             "tailscaleServeEnabled": false,
             "tailscaleServePort": 443,
         });
-        let upstream = t3_runtime::ensure_upstream(t3_home, |_| {}).await?;
-        let program = daemon.map(Path::to_path_buf).unwrap_or_else(daemon_program);
-        let mut command = Command::new(program);
+        let upstream = t3_runtime::ensure_upstream(t3_home, |download| {
+            progress(Startup::Downloading(download))
+        })
+        .await?;
+        progress(Startup::Starting);
+        let mut command = match daemon.map(Path::to_path_buf).or_else(daemon_program) {
+            Some(program) => {
+                let mut command = Command::new(program);
+                command.arg("--upstream").arg(upstream);
+                command
+            }
+            None => Command::new(upstream),
+        };
         command
-            .arg("--upstream")
-            .arg(upstream)
             .args(["--bootstrap-fd", "0"])
             .stdin(Stdio::piped())
             .kill_on_drop(true);
@@ -90,7 +109,7 @@ impl LocalBackend {
                 Ok(())
             });
         }
-        let mut child = command.spawn().context("starting t3code-daemon")?;
+        let mut child = command.spawn().context("starting the T3 Code server")?;
         let mut stdin = child.stdin.take().context("daemon stdin")?;
         stdin.write_all(format!("{bootstrap}\n").as_bytes()).await?;
         drop(stdin);

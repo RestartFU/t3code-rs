@@ -4,8 +4,9 @@ use std::sync::Arc;
 use anyhow::Result;
 use serde_json::{json, Value};
 use t3_auth::desktop_bootstrap;
+use t3_client_core::attach::{self, IssuedSession};
 use t3_client_core::connection::{ClientInfo, Environment, Status, Supervisor};
-use t3_client_core::local::{now_ms, LocalBackend};
+use t3_client_core::local::{now_ms, LocalBackend, Startup};
 use t3_client_core::resume::advance;
 use t3_client_core::rpc::{Session, StreamEvent, Subscription};
 use t3_thread_model::projection::ThreadProjection;
@@ -28,6 +29,7 @@ pub enum Update {
         label: String,
         machine: Option<String>,
     },
+    Preparing(String),
     Connecting {
         attempt: u32,
     },
@@ -68,10 +70,59 @@ pub struct Handle {
     pub commands: mpsc::UnboundedSender<Command>,
 }
 
-async fn environment(target: Target) -> Result<(Arc<Environment>, Option<LocalBackend>)> {
+pub enum Owned {
+    Backend(Box<LocalBackend>),
+    Session(IssuedSession),
+    Nothing,
+}
+
+pub fn download_label(download: &t3_runtime::Download) -> String {
+    match download.total.filter(|total| *total > 0) {
+        Some(total) => format!(
+            "Downloading the T3 Code server {} ({}%)",
+            download.version,
+            download.received.saturating_mul(100) / total
+        ),
+        None => format!(
+            "Downloading the T3 Code server {} ({} MB)",
+            download.version,
+            download.received / 1_000_000
+        ),
+    }
+}
+
+async fn attach(t3_home: &std::path::Path) -> Result<Option<(Arc<Environment>, Owned)>> {
+    let Some(server) = attach::running_server(t3_home).await else {
+        return Ok(None);
+    };
+    let session = attach::issue_session(t3_home, CLIENT_LABEL, "desktop")?;
+    let environment =
+        Environment::with_session(server.origin, session.token.clone(), ClientInfo::desktop())
+            .await?;
+    Ok(Some((Arc::new(environment), Owned::Session(session))))
+}
+
+async fn environment(
+    target: Target,
+    updates: &mpsc::UnboundedSender<Update>,
+) -> Result<(Arc<Environment>, Owned)> {
     match target {
         Target::Local { t3_home } => {
-            let backend = LocalBackend::start(&t3_home, None).await?;
+            if let Some(attached) = attach(&t3_home).await? {
+                return Ok(attached);
+            }
+            let mut last = String::new();
+            let backend = LocalBackend::start_with(&t3_home, None, |startup| {
+                let label = match startup {
+                    Startup::Downloading(download) => download_label(download),
+                    Startup::Starting => "Starting the T3 Code server".to_owned(),
+                };
+                if label != last {
+                    last.clone_from(&label);
+                    let _ = updates.send(Update::Preparing(label));
+                }
+            })
+            .await?;
             let token = desktop_bootstrap::current_token(&backend.secret, now_ms());
             let environment = Environment::pair(
                 backend.base.clone(),
@@ -81,13 +132,13 @@ async fn environment(target: Target) -> Result<(Arc<Environment>, Option<LocalBa
                 ClientInfo::desktop(),
             )
             .await?;
-            Ok((Arc::new(environment), Some(backend)))
+            Ok((Arc::new(environment), Owned::Backend(Box::new(backend))))
         }
         Target::Remote { base, credential } => {
             let environment =
                 Environment::pair(base, &credential, None, CLIENT_LABEL, ClientInfo::desktop())
                     .await?;
-            Ok((Arc::new(environment), None))
+            Ok((Arc::new(environment), Owned::Nothing))
         }
     }
 }
@@ -304,7 +355,7 @@ pub fn spawn(target: Target) -> Handle {
                 .expect("tokio runtime");
             runtime.block_on(async move {
                 let _ = updates.send(Update::Connecting { attempt: 0 });
-                let (environment, _backend) = match environment(target).await {
+                let (environment, _owned) = match environment(target, &updates).await {
                     Ok(pair) => pair,
                     Err(error) => {
                         let _ = updates.send(Update::Failed(format!("{error:#}")));

@@ -10,6 +10,7 @@ description = "Connection, auth and state shared by the desktop and mobile apps"
 anyhow.workspace = true
 futures-util.workspace = true
 p256 = { version = "0.13", features = ["ecdsa", "std"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "http2"] }
 serde.workspace = true
 serde_json.workspace = true

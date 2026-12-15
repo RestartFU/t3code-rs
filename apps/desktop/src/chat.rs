@@ -7,7 +7,8 @@ use t3_provider_model::{BannerVariant, ProviderStatusBanner};
 use crate::assets::Icon;
 use crate::chrome::{no_drag, DragState};
 use crate::editor::Editor;
-use crate::model::{ConnectionState, ThreadView, TimelineEntry};
+use crate::markdown::{self, Palette};
+use crate::model::{ConnectionState, Disclosure, ThreadView, TimelineEntry};
 use crate::sidebar;
 use crate::theme::{Appearance, TextScale, Theme, HEADER_HEIGHT, LANE_WIDTH, MONO_FONT};
 use crate::workspace::{runtime_mode_label, DEFAULT_RUNTIME_MODE};
@@ -20,9 +21,12 @@ pub struct Chrome<'a> {
     pub sidebar_toggle: Option<AnyElement>,
 }
 
+pub type ToggleAction = std::rc::Rc<dyn Fn(&Disclosure, &mut Window, &mut App)>;
+
 pub struct Actions {
     pub dismiss_banner: Action,
     pub send: Action,
+    pub toggle: ToggleAction,
 }
 
 pub const COMPOSER_PLACEHOLDER: &str = "Ask anything. @ files, $ skills, / commands";
@@ -169,9 +173,30 @@ fn lane(child: impl IntoElement) -> Div {
         .child(div().w_full().max_w(LANE_WIDTH).child(child))
 }
 
-fn entry(entry: &TimelineEntry, theme: &Theme) -> AnyElement {
+fn disclosure(
+    index: usize,
+    toggle: &Option<(Disclosure, bool)>,
+    row: Div,
+    on_toggle: &ToggleAction,
+) -> AnyElement {
+    let Some((target, _)) = toggle.clone() else {
+        return row.into_any_element();
+    };
+    let on_toggle = on_toggle.clone();
+    row.id(("disclosure", index))
+        .cursor_pointer()
+        .on_click(move |_, window, cx| on_toggle(&target, window, cx))
+        .into_any_element()
+}
+
+fn entry(
+    index: usize,
+    entry: &TimelineEntry,
+    on_toggle: &ToggleAction,
+    theme: &Theme,
+) -> AnyElement {
     match entry {
-        TimelineEntry::User { text, time } => lane(
+        TimelineEntry::User { document, time } => lane(
             div()
                 .flex()
                 .flex_col()
@@ -186,7 +211,11 @@ fn entry(entry: &TimelineEntry, theme: &Theme) -> AnyElement {
                         .text_sm_lh()
                         .line_height(px(22.))
                         .text_color(theme.foreground)
-                        .child(text.clone()),
+                        .child(markdown::render(
+                            &format!("user-{index}"),
+                            document,
+                            &Palette::new(theme, theme.foreground),
+                        )),
                 )
                 .child(
                     div()
@@ -197,46 +226,61 @@ fn entry(entry: &TimelineEntry, theme: &Theme) -> AnyElement {
         )
         .py(px(8.))
         .into_any_element(),
-        TimelineEntry::Assistant { text } => lane(
-            div()
-                .text_sm_lh()
-                .line_height(px(22.75))
-                .text_color(Theme::with_alpha(theme.foreground, 0.9))
-                .child(text.clone()),
-        )
-        .py(px(8.))
-        .into_any_element(),
-        TimelineEntry::Work { label, detail } => lane(
-            div()
-                .flex()
-                .items_center()
-                .min_h(px(24.))
-                .gap(px(8.))
-                .text_size(px(13.))
-                .child(
-                    div().flex().flex_none().w(px(24.)).justify_center().child(
-                        Icon::SquareTerminal
-                            .render(px(16.))
-                            .text_color(theme.icon_muted),
-                    ),
-                )
-                .child(
-                    div()
-                        .text_color(theme.secondary_label)
-                        .flex_none()
-                        .child(label.clone()),
-                )
-                .children(detail.clone().map(|detail| {
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .font_family(MONO_FONT)
-                        .text_xs_lh()
-                        .text_color(theme.muted_foreground)
-                        .child(detail)
-                })),
-        )
-        .into_any_element(),
+        TimelineEntry::Assistant { document } => {
+            let color = Theme::with_alpha(theme.foreground, 0.9);
+            lane(
+                div()
+                    .text_sm_lh()
+                    .line_height(px(22.75))
+                    .text_color(color)
+                    .child(markdown::render(
+                        &format!("assistant-{index}"),
+                        document,
+                        &Palette::new(theme, color),
+                    )),
+            )
+            .py(px(8.))
+            .into_any_element()
+        }
+        TimelineEntry::Work {
+            label,
+            detail,
+            toggle,
+        } => disclosure(
+            index,
+            toggle,
+            lane(
+                div()
+                    .flex()
+                    .items_center()
+                    .min_h(px(24.))
+                    .gap(px(8.))
+                    .text_size(px(13.))
+                    .child(
+                        div().flex().flex_none().w(px(24.)).justify_center().child(
+                            Icon::SquareTerminal
+                                .render(px(16.))
+                                .text_color(theme.icon_muted),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .text_color(theme.secondary_label)
+                            .flex_none()
+                            .child(label.clone()),
+                    )
+                    .children(detail.clone().map(|detail| {
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(MONO_FONT)
+                            .text_xs_lh()
+                            .text_color(theme.muted_foreground)
+                            .child(detail)
+                    })),
+            ),
+            on_toggle,
+        ),
         TimelineEntry::Working { label } => lane(
             div()
                 .flex()
@@ -253,24 +297,32 @@ fn entry(entry: &TimelineEntry, theme: &Theme) -> AnyElement {
                 .child(label.clone()),
         )
         .into_any_element(),
-        TimelineEntry::WorkedFor { label } => lane(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .h(px(28.))
-                .text_size(px(13.))
-                .text_color(theme.secondary_label)
-                .child(
-                    Icon::ChevronRight
+        TimelineEntry::WorkedFor { label, toggle } => disclosure(
+            index,
+            toggle,
+            lane(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(px(28.))
+                    .text_size(px(13.))
+                    .text_color(theme.secondary_label)
+                    .child(
+                        (if toggle.as_ref().is_some_and(|(_, expanded)| *expanded) {
+                            Icon::ChevronDown
+                        } else {
+                            Icon::ChevronRight
+                        })
                         .render(px(14.))
                         .text_color(theme.icon_muted),
-                )
-                .child(label.clone())
-                .child(div().flex_1().h(px(1.)).bg(theme.border)),
-        )
-        .py(px(4.))
-        .into_any_element(),
+                    )
+                    .child(label.clone())
+                    .child(div().flex_1().h(px(1.)).bg(theme.border)),
+            )
+            .py(px(4.)),
+            on_toggle,
+        ),
     }
 }
 
@@ -657,20 +709,63 @@ fn banner(banner: &ProviderStatusBanner, on_dismiss: Action, theme: &Theme) -> D
         .child(row)
 }
 
-fn empty_state(theme: &Theme) -> Div {
-    div()
+pub struct Notice {
+    pub text: SharedString,
+    pub error: bool,
+}
+
+fn empty_state(notice: Option<Notice>, theme: &Theme) -> Div {
+    let placeholder = div()
         .flex()
         .flex_1()
         .items_center()
         .justify_center()
         .text_sm_lh()
-        .text_color(theme.muted_foreground)
-        .child("Select a thread or start a new one")
+        .text_color(theme.muted_foreground);
+    match notice {
+        None => placeholder.child("Select a thread or start a new one"),
+        Some(Notice { text, error: false }) => placeholder.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(Icon::Loader.render(px(14.)).text_color(theme.icon_muted))
+                .child(text),
+        ),
+        Some(Notice { text, error: true }) => placeholder.child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(6.))
+                .max_w(px(480.))
+                .px(px(20.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_color(theme.error_foreground)
+                        .child(
+                            Icon::CircleAlert
+                                .render(px(14.))
+                                .text_color(theme.error_foreground),
+                        )
+                        .child("Couldn't connect to the T3 Code server"),
+                )
+                .child(div().text_xs_lh().text_center().child(text)),
+        ),
+    }
+}
+
+pub struct Status<'a> {
+    pub connection: &'a ConnectionState,
+    pub notice: Option<Notice>,
 }
 
 pub fn render(
     thread: Option<&ThreadView>,
-    connection: &ConnectionState,
+    status: Status,
     editor: Option<Entity<Editor>>,
     can_send: bool,
     actions: Actions,
@@ -701,9 +796,15 @@ pub fn render(
             .min_h_0()
             .overflow_y_scroll()
             .pt(px(16.))
-            .children(thread.entries.iter().map(|item| entry(item, theme)))
+            .children(
+                thread
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| entry(index, item, &actions.toggle, theme)),
+            )
             .into_any_element(),
-        None => empty_state(theme).into_any_element(),
+        None => empty_state(status.notice, theme).into_any_element(),
     };
     div()
         .flex()
@@ -712,7 +813,7 @@ pub fn render(
         .min_w_0()
         .h_full()
         .bg(theme.background)
-        .child(header(thread, connection, chrome, theme))
+        .child(header(thread, status.connection, chrome, theme))
         .child(
             div()
                 .relative()

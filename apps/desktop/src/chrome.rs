@@ -117,23 +117,29 @@ fn caption(
     close: bool,
     action: fn(&mut Window),
 ) -> Stateful<Div> {
+    let glyph = icon.render(px(10.)).text_color(symbol);
+    let glyph = if close {
+        glyph.group_hover(id, |style| style.text_color(gpui::white()))
+    } else {
+        glyph
+    };
     let button = div()
         .id(id)
+        .group(id)
         .flex()
         .items_center()
         .justify_center()
         .w(CAPTION_WIDTH)
         .h(HEADER_HEIGHT)
-        .text_color(symbol)
         .window_control_area(area)
         .map(|button| {
             if close {
-                button.hover(|style| style.bg(gpui::rgb(0xc42b1c)).text_color(gpui::white()))
+                button.hover(|style| style.bg(gpui::rgb(0xc42b1c)))
             } else {
                 button.hover(move |style| style.bg(Theme::with_alpha(symbol, 0.1)))
             }
         })
-        .child(icon.render(px(10.)));
+        .child(glyph);
     if cfg!(target_os = "windows") {
         return button;
     }
