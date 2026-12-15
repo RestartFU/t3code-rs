@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, Context, Entity, SharedString, Window};
+use gpui::{div, prelude::*, px, Context, Entity, SharedString, Window};
 use t3_provider_model::{
     derive_composer_provider_view, get_provider_status_dismissal_key, provider_status_banner,
     ComposerContext, ComposerModelControl, ComposerThread, DismissedProviderStatusBanners,
@@ -13,8 +13,10 @@ use t3_thread_model::{
     DISPATCH_COMMAND_METHOD,
 };
 
+use crate::assets::Icon;
 use crate::backend::{Command, Update};
 use crate::chat;
+use crate::chrome::{self, DragState};
 use crate::editor::{Editor, EditorEvent};
 use crate::model::{ConnectionState, EnvironmentInfo, SectionKind, SidebarModel, ThreadView};
 use crate::projection::{self, Shelves};
@@ -39,6 +41,8 @@ pub struct Workspace {
     pub editor: Option<Entity<Editor>>,
     pub server_config: Option<Arc<serde_json::Value>>,
     pub dismissed_banners: DismissedProviderStatusBanners,
+    pub sidebar_open: bool,
+    drag: DragState,
     next_request: u64,
 }
 
@@ -97,6 +101,8 @@ impl Workspace {
             editor: None,
             server_config: None,
             dismissed_banners: DismissedProviderStatusBanners::default(),
+            sidebar_open: true,
+            drag: DragState::default(),
             next_request: 0,
         }
     }
@@ -348,6 +354,17 @@ impl Workspace {
         cx.notify();
     }
 
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_open = !self.sidebar_open;
+        cx.notify();
+    }
+
+    pub fn send_from_composer(&mut self, cx: &mut Context<Self>) {
+        if let Some(editor) = &self.editor {
+            editor.update(cx, |editor, cx| editor.submit_text(cx));
+        }
+    }
+
     pub fn toggle_section(&mut self, kind: SectionKind, cx: &mut Context<Self>) {
         self.shelves.toggle(kind);
         if self.environment.is_none() {
@@ -368,27 +385,62 @@ impl Render for Workspace {
             .editor
             .as_ref()
             .is_some_and(|editor| !editor.read(cx).is_empty());
-        let sidebar = sidebar::render(
-            &self.sidebar,
-            self.active.as_ref(),
-            self.sidebar_width,
-            &theme,
-            cx,
-        );
+        let sidebar = self.sidebar_open.then(|| {
+            sidebar::render(
+                &self.sidebar,
+                self.active.as_ref(),
+                self.sidebar_width,
+                &self.drag,
+                &theme,
+                cx,
+            )
+        });
+        let sidebar_toggle = (!self.sidebar_open).then(|| {
+            chrome::no_drag(
+                div()
+                    .id("toggle-sidebar")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(28.))
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.accent))
+                    .child(
+                        Icon::PanelLeft
+                            .render(px(16.))
+                            .text_color(theme.muted_foreground),
+                    ),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
+            .into_any_element()
+        });
+        let chrome = chat::Chrome {
+            drag: &self.drag,
+            controls: chrome::window_controls(window, &theme),
+            sidebar_toggle,
+        };
+        let actions = chat::Actions {
+            dismiss_banner: std::rc::Rc::new(cx.listener(|this, _, _, cx| this.dismiss_banner(cx))),
+            send: std::rc::Rc::new(cx.listener(|this, _, _, cx| this.send_from_composer(cx))),
+        };
         div()
+            .relative()
             .flex()
             .size_full()
             .font_family(UI_FONT)
             .text_color(theme.foreground)
             .bg(theme.background)
-            .child(sidebar)
+            .children(sidebar)
             .child(chat::render(
                 self.thread.as_ref(),
                 &self.connection,
                 self.editor.clone(),
                 can_send,
-                std::rc::Rc::new(cx.listener(|this, _, _, cx| this.dismiss_banner(cx))),
+                actions,
+                chrome,
                 &theme,
             ))
+            .children(chrome::resize_handles(window))
     }
 }

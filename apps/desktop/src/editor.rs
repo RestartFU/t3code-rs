@@ -323,6 +323,10 @@ impl Editor {
     }
 
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
+        self.submit_text(cx);
+    }
+
+    pub fn submit_text(&mut self, cx: &mut Context<Self>) {
         if self.content.trim().is_empty() {
             return;
         }

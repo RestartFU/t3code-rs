@@ -1,6 +1,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use gpui::{prelude::*, px, size, App, Bounds, TitlebarOptions, WindowBounds, WindowOptions};
+use gpui::{
+    prelude::*, px, size, App, Bounds, TitlebarOptions, WindowBounds, WindowDecorations,
+    WindowOptions,
+};
 
 use t3_desktop::assets::{load_fonts, Assets};
 use t3_desktop::backend::{self, Target};
@@ -46,6 +49,12 @@ fn main() -> anyhow::Result<()> {
         load_fonts(cx).expect("bundled fonts load");
         t3_desktop::editor::bind_keys(cx);
         cx.set_global(Theme::dark());
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
         let backend::Handle {
             mut updates,
             commands,
@@ -61,6 +70,7 @@ fn main() -> anyhow::Result<()> {
                     traffic_light_position: Some(gpui::point(px(16.), px(19.))),
                 }),
                 app_id: Some("t3code-rs".into()),
+                window_decorations: cfg!(target_os = "linux").then_some(WindowDecorations::Client),
                 ..Default::default()
             },
             |window, cx| {

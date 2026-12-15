@@ -4,6 +4,7 @@ use gpui::{
 };
 
 use crate::assets::Icon;
+use crate::chrome::{self, DragState};
 use crate::model::{SidebarModel, SidebarRow, SidebarSection, ThreadStatusIcon, ThreadStatusTone};
 use crate::theme::{
     Appearance, TextScale, Theme, CARD_HEIGHT, HEADER_HEIGHT, MONO_FONT, SLIM_HEIGHT,
@@ -55,20 +56,23 @@ fn icon_button(
         .child(icon.render(px(16.)).text_color(color))
 }
 
-fn header(theme: &Theme) -> Div {
-    div()
+fn header(theme: &Theme, drag: &DragState, cx: &mut Context<Workspace>) -> Stateful<Div> {
+    chrome::titlebar(div().id("sidebar-header"), drag)
         .flex()
         .flex_none()
         .items_center()
         .h(HEADER_HEIGHT)
         .px(px(10.))
         .gap(px(12.))
-        .child(icon_button(
-            "toggle-sidebar",
-            Icon::PanelLeftClose,
-            28.,
-            theme.muted_foreground,
-            theme,
+        .child(chrome::no_drag(
+            icon_button(
+                "toggle-sidebar",
+                Icon::PanelLeftClose,
+                28.,
+                theme.muted_foreground,
+                theme,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
         ))
         .child(
             div()
@@ -520,6 +524,7 @@ pub fn render(
     model: &SidebarModel,
     active: Option<&SharedString>,
     width: gpui::Pixels,
+    drag: &DragState,
     theme: &Theme,
     cx: &mut Context<Workspace>,
 ) -> Div {
@@ -547,7 +552,7 @@ pub fn render(
         .child(grain())
         .border_r_1()
         .border_color(theme.sidebar_border)
-        .child(header(theme))
+        .child(header(theme, drag, cx))
         .child(search_row(theme))
         .child(
             div()

@@ -87,6 +87,10 @@ icons! {
     GitMerge => "git-merge",
     Info => "info",
     X => "x",
+    WindowMinimize => "window-minimize",
+    WindowMaximize => "window-maximize",
+    WindowRestore => "window-restore",
+    WindowClose => "window-close",
 }
 
 impl Icon {

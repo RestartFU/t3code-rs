@@ -1,7 +1,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{px, size, AppContext, HeadlessAppContext};
+use gpui::{
+    point, px, size, AppContext, Bounds, HeadlessAppContext, MouseButton, TestApp, TestAppWindow,
+    WindowBounds, WindowOptions,
+};
 use serde_json::{json, Value};
 
 use t3_desktop::assets::{load_fonts, Assets};
@@ -303,4 +306,84 @@ fn workspace_renders() {
     let dark = render(Theme::dark(), "workspace-dark");
     let light = render(Theme::light(), "workspace-light");
     println!("{}\n{}", dark.display(), light.display());
+}
+
+fn interactive() -> (TestApp, TestAppWindow<Workspace>) {
+    let text_system =
+        Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("Inter"));
+    let mut app = TestApp::with_text_system_and_assets(text_system, Arc::new(Assets));
+    app.update(|cx| {
+        load_fonts(cx).unwrap();
+        cx.set_global(Theme::dark());
+    });
+    let window = app.open_window_with_options(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: point(px(0.), px(0.)),
+                size: size(px(1100.), px(780.)),
+            })),
+            ..Default::default()
+        },
+        |_, cx| {
+            let mut workspace = workspace();
+            workspace.attach_editor(cx);
+            workspace
+        },
+    );
+    app.run_until_parked();
+    (app, window)
+}
+
+#[test]
+fn sidebar_toggle_hides_and_restores_the_sidebar() {
+    let (app, mut window) = interactive();
+    let toggle = point(px(24.), px(26.));
+    window.simulate_click(toggle, MouseButton::Left);
+    app.run_until_parked();
+    assert!(!window.read(|workspace, _| workspace.sidebar_open));
+    window.simulate_click(toggle, MouseButton::Left);
+    app.run_until_parked();
+    assert!(window.read(|workspace, _| workspace.sidebar_open));
+}
+
+#[test]
+fn clicking_a_sidebar_row_opens_its_thread() {
+    let (app, mut window) = interactive();
+    let first = window
+        .read(|workspace, _| workspace.active.clone())
+        .unwrap();
+    let mut opened = Vec::new();
+    for y in (100..760).step_by(6) {
+        window.simulate_click(point(px(128.), px(y as f32)), MouseButton::Left);
+        app.run_until_parked();
+        let active = window
+            .read(|workspace, _| workspace.active.clone())
+            .unwrap();
+        if active != first && !opened.contains(&active) {
+            opened.push(active);
+        }
+    }
+    assert!(opened.len() >= 2, "rows opened: {opened:?}");
+}
+
+#[test]
+fn the_send_button_submits_the_composer() {
+    let (app, mut window) = interactive();
+    let editor = window
+        .read(|workspace, _| workspace.editor.clone())
+        .unwrap();
+    let mut sent = false;
+    'scan: for y in (560..780).step_by(4) {
+        for x in (850..1100).step_by(4) {
+            window.update(|_, _, cx| editor.update(cx, |editor, cx| editor.set_text("hello", cx)));
+            app.run_until_parked();
+            window.simulate_click(point(px(x as f32), px(y as f32)), MouseButton::Left);
+            app.run_until_parked();
+            if window.read(|_, cx| editor.read(cx).is_empty()) {
+                sent = true;
+                break 'scan;
+            }
+        }
+    }
+    assert!(sent, "no click in the composer's corner sent the message");
 }

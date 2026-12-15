@@ -1,21 +1,38 @@
 use gpui::{
     div, point, prelude::*, px, relative, AnyElement, App, BoxShadow, ClickEvent, Div, Entity,
-    FontWeight, Hsla, SharedString, Window,
+    FontWeight, Hsla, SharedString, Stateful, Window,
 };
 use t3_provider_model::{BannerVariant, ProviderStatusBanner};
 
 use crate::assets::Icon;
+use crate::chrome::{no_drag, DragState};
 use crate::editor::Editor;
 use crate::model::{ConnectionState, ThreadView, TimelineEntry};
 use crate::sidebar;
 use crate::theme::{Appearance, TextScale, Theme, HEADER_HEIGHT, LANE_WIDTH, MONO_FONT};
 use crate::workspace::{runtime_mode_label, DEFAULT_RUNTIME_MODE};
 
-pub type Dismiss = std::rc::Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+pub type Action = std::rc::Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+pub struct Chrome<'a> {
+    pub drag: &'a DragState,
+    pub controls: Option<AnyElement>,
+    pub sidebar_toggle: Option<AnyElement>,
+}
+
+pub struct Actions {
+    pub dismiss_banner: Action,
+    pub send: Action,
+}
 
 pub const COMPOSER_PLACEHOLDER: &str = "Ask anything. @ files, $ skills, / commands";
 
-fn header(thread: Option<&ThreadView>, connection: &ConnectionState, theme: &Theme) -> Div {
+fn header(
+    thread: Option<&ThreadView>,
+    connection: &ConnectionState,
+    chrome: Chrome,
+    theme: &Theme,
+) -> Stateful<Div> {
     let crumbs = match thread {
         Some(thread) => div()
             .flex()
@@ -58,11 +75,21 @@ fn header(thread: Option<&ThreadView>, connection: &ConnectionState, theme: &The
         ConnectionState::Connecting => Some("Connecting".into()),
         ConnectionState::Reconnecting { .. } => Some("Reconnecting".into()),
     };
-    div()
+    let toggle = chrome.sidebar_toggle.map(|toggle| {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .pl(px(10.))
+            .pr(px(2.))
+            .child(toggle)
+    });
+    let bar = div()
         .flex()
-        .flex_none()
+        .flex_1()
+        .min_w_0()
         .items_center()
-        .h(HEADER_HEIGHT)
+        .h_full()
         .pl(px(20.))
         .pr(px(13.))
         .gap(px(4.))
@@ -91,12 +118,19 @@ fn header(thread: Option<&ThreadView>, connection: &ConnectionState, theme: &The
             Icon::PanelRight,
             Theme::with_alpha(theme.foreground, 0.8),
             theme,
-        ))
+        ));
+    crate::chrome::titlebar(div().id("chat-header"), chrome.drag)
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(HEADER_HEIGHT)
+        .children(toggle)
+        .child(bar)
+        .children(chrome.controls)
 }
 
-fn toolbar_button(id: &'static str, icon: Icon, color: Hsla, theme: &Theme) -> impl IntoElement {
-    div()
-        .id(id)
+fn toolbar_button(id: &'static str, icon: Icon, color: Hsla, theme: &Theme) -> Stateful<Div> {
+    no_drag(div().id(id))
         .flex()
         .items_center()
         .justify_center()
@@ -313,6 +347,7 @@ fn composer(
     thread: Option<&ThreadView>,
     editor: Option<Entity<Editor>>,
     can_send: bool,
+    send: Action,
     theme: &Theme,
 ) -> Div {
     let runtime = thread
@@ -367,7 +402,11 @@ fn composer(
                         .justify_center()
                         .size(px(32.))
                         .rounded_full()
-                        .cursor_pointer()
+                        .when(can_send, |button| {
+                            button
+                                .cursor_pointer()
+                                .on_click(move |event, window, cx| send(event, window, cx))
+                        })
                         .bg(if can_send {
                             theme.primary
                         } else {
@@ -495,7 +534,7 @@ fn banner_button(label: String, theme: &Theme) -> Div {
         .child(label)
 }
 
-fn banner(banner: &ProviderStatusBanner, on_dismiss: Dismiss, theme: &Theme) -> Div {
+fn banner(banner: &ProviderStatusBanner, on_dismiss: Action, theme: &Theme) -> Div {
     let (title, body, tint, title_color, body_color) = match banner {
         ProviderStatusBanner::Setup {
             title,
@@ -634,7 +673,8 @@ pub fn render(
     connection: &ConnectionState,
     editor: Option<Entity<Editor>>,
     can_send: bool,
-    on_dismiss: Dismiss,
+    actions: Actions,
+    chrome: Chrome,
     theme: &Theme,
 ) -> Div {
     let lane = thread
@@ -649,7 +689,7 @@ pub fn render(
                 .justify_center()
                 .px(px(16.))
                 .pt(px(12.))
-                .child(banner(item, on_dismiss, theme))
+                .child(banner(item, actions.dismiss_banner.clone(), theme))
         });
     let body = match thread {
         Some(thread) if thread.entries.is_empty() => no_messages(theme).into_any_element(),
@@ -672,7 +712,7 @@ pub fn render(
         .min_w_0()
         .h_full()
         .bg(theme.background)
-        .child(header(thread, connection, theme))
+        .child(header(thread, connection, chrome, theme))
         .child(
             div()
                 .relative()
@@ -681,7 +721,7 @@ pub fn render(
                 .flex_1()
                 .min_h_0()
                 .child(body)
-                .child(composer(thread, editor, can_send, theme))
+                .child(composer(thread, editor, can_send, actions.send, theme))
                 .children(lane),
         )
 }
