@@ -12,9 +12,9 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 serde_json.workspace = true
-t3-auth.workspace = true
+t3-backend.workspace = true
+t3-markdown.workspace = true
 t3-client-core = { path = "../../crates/t3-client-core" }
-t3-runtime.workspace = true
 t3-shell-model = { path = "../../crates/t3-shell-model" }
 t3-thread-model = { path = "../../crates/t3-thread-model" }
 t3-provider-model = { path = "../../crates/t3-provider-model" }
@@ -22,7 +22,6 @@ futures = "0.3"
 smallvec = "1"
 swash = "0.2"
 jiff = "0.2"
-pulldown-cmark = { version = "0.13", default-features = false }
 ttf-parser = "0.25"
 tokio.workspace = true
 unicode-segmentation = "1"
@@ -32,6 +31,7 @@ gpui = "0.3"
 gpui_platform = { version = "0.3", features = ["x11", "wayland"] }
 
 [dev-dependencies]
+t3-auth.workspace = true
 gpui = { version = "0.3", features = ["test-support"] }
 gpui_platform = { version = "0.3", features = ["x11", "wayland", "test-support"] }
 gpui_renderer_wgpu = "0.3"

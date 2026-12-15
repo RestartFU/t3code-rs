@@ -5,8 +5,9 @@ use gpui::{
     WindowOptions,
 };
 
+use t3_backend::{Client, Target};
+use t3_client_core::connection::ClientInfo;
 use t3_desktop::assets::{load_fonts, Assets};
-use t3_desktop::backend::{self, Target};
 use t3_desktop::model::SidebarModel;
 use t3_desktop::theme::Theme;
 use t3_desktop::workspace::Workspace;
@@ -15,7 +16,7 @@ fn target() -> anyhow::Result<Target> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [] => Ok(Target::Local {
-            t3_home: backend::default_t3_home(),
+            t3_home: t3_backend::default_t3_home(),
         }),
         [flag, base, credential] if flag == "--connect" => Ok(Target::Remote {
             base: url::Url::parse(base)?,
@@ -55,10 +56,16 @@ fn main() -> anyhow::Result<()> {
             }
         })
         .detach();
-        let backend::Handle {
+        let t3_backend::Handle {
             mut updates,
             commands,
-        } = backend::spawn(target);
+        } = t3_backend::spawn(
+            target,
+            Client {
+                info: ClientInfo::desktop(),
+                label: "t3code-rs desktop",
+            },
+        );
         let bounds = Bounds::centered(None, size(px(1100.), px(780.)), cx);
         cx.open_window(
             WindowOptions {

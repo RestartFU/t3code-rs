@@ -1,3 +1,5 @@
+pub mod draft;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -15,11 +17,16 @@ use tokio::sync::{mpsc, watch};
 
 pub use t3_client_core::local::default_t3_home;
 
-pub const CLIENT_LABEL: &str = "t3code-rs desktop";
-
 pub enum Target {
     Local { t3_home: PathBuf },
     Remote { base: url::Url, credential: String },
+    Paired(Arc<Environment>),
+}
+
+#[derive(Clone)]
+pub struct Client {
+    pub info: ClientInfo,
+    pub label: &'static str,
 }
 
 #[derive(Debug)]
@@ -58,6 +65,8 @@ pub enum Update {
 pub enum Command {
     OpenThread(String),
     CloseThread,
+    /// Reconnects now instead of waiting out the retry delay.
+    Wake,
     Request {
         id: u64,
         method: String,
@@ -91,24 +100,28 @@ pub fn download_label(download: &t3_runtime::Download) -> String {
     }
 }
 
-async fn attach(t3_home: &std::path::Path) -> Result<Option<(Arc<Environment>, Owned)>> {
+async fn attach(
+    t3_home: &std::path::Path,
+    client: &Client,
+) -> Result<Option<(Arc<Environment>, Owned)>> {
     let Some(server) = attach::running_server(t3_home).await else {
         return Ok(None);
     };
-    let session = attach::issue_session(t3_home, CLIENT_LABEL, "desktop")?;
+    let session = attach::issue_session(t3_home, client.label, client.info.device_type)?;
     let environment =
-        Environment::with_session(server.origin, session.token.clone(), ClientInfo::desktop())
+        Environment::with_session(server.origin, session.token.clone(), client.info.clone())
             .await?;
     Ok(Some((Arc::new(environment), Owned::Session(session))))
 }
 
 async fn environment(
     target: Target,
+    client: &Client,
     updates: &mpsc::UnboundedSender<Update>,
 ) -> Result<(Arc<Environment>, Owned)> {
     match target {
         Target::Local { t3_home } => {
-            if let Some(attached) = attach(&t3_home).await? {
+            if let Some(attached) = attach(&t3_home, client).await? {
                 return Ok(attached);
             }
             let mut last = String::new();
@@ -128,18 +141,19 @@ async fn environment(
                 backend.base.clone(),
                 &token,
                 None,
-                CLIENT_LABEL,
-                ClientInfo::desktop(),
+                client.label,
+                client.info.clone(),
             )
             .await?;
             Ok((Arc::new(environment), Owned::Backend(Box::new(backend))))
         }
         Target::Remote { base, credential } => {
             let environment =
-                Environment::pair(base, &credential, None, CLIENT_LABEL, ClientInfo::desktop())
+                Environment::pair(base, &credential, None, client.label, client.info.clone())
                     .await?;
             Ok((Arc::new(environment), Owned::Nothing))
         }
+        Target::Paired(environment) => Ok((environment, Owned::Nothing)),
     }
 }
 
@@ -250,6 +264,7 @@ impl Follower {
                 self.thread = Some((thread_id, ThreadStore::new()));
                 *thread = self.open_thread(session);
             }
+            Command::Wake => {}
             Command::CloseThread => {
                 *thread = None;
                 self.thread = None;
@@ -286,6 +301,7 @@ impl Follower {
                     command = commands.recv() => match command {
                         Some(Command::OpenThread(thread_id)) => self.thread = Some((thread_id, ThreadStore::new())),
                         Some(Command::CloseThread) => self.thread = None,
+                        Some(Command::Wake) => supervisor.wake(),
                         Some(Command::Request { id, .. }) => {
                             self.send(Update::Response { id, result: Err("not connected".into()) });
                         }
@@ -342,7 +358,7 @@ impl Follower {
     }
 }
 
-pub fn spawn(target: Target) -> Handle {
+pub fn spawn(target: Target, client: Client) -> Handle {
     let (updates, receiver) = mpsc::unbounded_channel();
     let (commands_tx, mut commands) = mpsc::unbounded_channel();
     std::thread::Builder::new()
@@ -355,7 +371,7 @@ pub fn spawn(target: Target) -> Handle {
                 .expect("tokio runtime");
             runtime.block_on(async move {
                 let _ = updates.send(Update::Connecting { attempt: 0 });
-                let (environment, _owned) = match environment(target, &updates).await {
+                let (environment, _owned) = match environment(target, &client, &updates).await {
                     Ok(pair) => pair,
                     Err(error) => {
                         let _ = updates.send(Update::Failed(format!("{error:#}")));

@@ -14,6 +14,8 @@ pub struct LaunchThread {
     pub text: String,
     pub model_selection: Option<Value>,
     pub runtime_mode: String,
+    /// Defaults to "web", as the web client sends.
+    pub creation_source: Option<String>,
 }
 
 pub fn title_seed(text: &str) -> String {
@@ -32,7 +34,7 @@ pub fn title_seed(text: &str) -> String {
 pub fn launch_thread_input(input: &LaunchThread) -> Value {
     let mut launch = json!({
         "commandId": input.command_id,
-        "creationSource": "web",
+        "creationSource": input.creation_source.as_deref().unwrap_or("web"),
         "threadId": input.thread_id,
         "projectId": input.project_id,
         "title": title_seed(&input.text),
@@ -74,6 +76,7 @@ mod tests {
             text: "hello there".into(),
             model_selection: Some(json!({ "instanceId": "codex", "model": "gpt-5.4" })),
             runtime_mode: "full-access".into(),
+            ..Default::default()
         });
         assert_eq!(launch["threadId"], "t1");
         assert_eq!(launch["projectId"], "p1");

@@ -11,7 +11,8 @@ use crate::markdown::{self, Palette};
 use crate::model::{ConnectionState, Disclosure, ThreadView, TimelineEntry};
 use crate::sidebar;
 use crate::theme::{Appearance, TextScale, Theme, HEADER_HEIGHT, LANE_WIDTH, MONO_FONT};
-use crate::workspace::{runtime_mode_label, DEFAULT_RUNTIME_MODE};
+use crate::workspace::runtime_mode_label;
+use t3_backend::draft::DEFAULT_RUNTIME_MODE;
 
 pub type Action = std::rc::Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 

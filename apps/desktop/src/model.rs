@@ -3,6 +3,7 @@ use std::sync::Arc;
 use gpui::SharedString;
 
 use crate::markdown::{self, Document};
+pub use t3_shell_model::sections::SectionKind;
 pub use t3_shell_model::thread_status::{ThreadStatusIcon, ThreadStatusTone};
 
 #[derive(Clone, Debug)]
@@ -10,38 +11,6 @@ pub struct StatusPill {
     pub icon: ThreadStatusIcon,
     pub tone: ThreadStatusTone,
     pub label: SharedString,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum SectionKind {
-    Pinned,
-    Active,
-    Working,
-    Snoozed,
-    Settled,
-}
-
-impl SectionKind {
-    pub fn label(self) -> &'static str {
-        match self {
-            SectionKind::Pinned => "Pinned",
-            SectionKind::Active => "Inbox",
-            SectionKind::Working => "Working",
-            SectionKind::Snoozed => "Snoozed",
-            SectionKind::Settled => "Settled",
-        }
-    }
-
-    pub fn is_shelf(self) -> bool {
-        matches!(
-            self,
-            SectionKind::Working | SectionKind::Snoozed | SectionKind::Settled
-        )
-    }
-
-    pub fn uses_slim_rows(self) -> bool {
-        matches!(self, SectionKind::Snoozed | SectionKind::Settled)
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

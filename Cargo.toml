@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/t3-frame-parts", "crates/t3-rpc", "crates/t3-auth", "crates/t3-daemon", "crates/t3-client-core", "crates/t3-cli", "crates/t3-shell-model", "crates/t3-thread-model", "crates/t3-provider-model", "crates/t3-runtime", "apps/desktop"]
+members = ["crates/t3-frame-parts", "crates/t3-rpc", "crates/t3-auth", "crates/t3-daemon", "crates/t3-client-core", "crates/t3-cli", "crates/t3-shell-model", "crates/t3-thread-model", "crates/t3-provider-model", "crates/t3-runtime", "crates/t3-markdown", "crates/t3-backend", "crates/t3-mobile", "apps/desktop"]
 exclude = ["parity"]
 
 [workspace.package]
@@ -26,6 +26,8 @@ t3-frame-parts = { path = "crates/t3-frame-parts" }
 t3-rpc = { path = "crates/t3-rpc" }
 t3-auth = { path = "crates/t3-auth" }
 t3-runtime = { path = "crates/t3-runtime" }
+t3-backend = { path = "crates/t3-backend" }
+t3-markdown = { path = "crates/t3-markdown" }
 
 [profile.release]
 lto = "thin"

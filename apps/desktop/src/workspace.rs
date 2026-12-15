@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, px, Context, Entity, SharedString, Window};
+use t3_backend::draft::{self, Draft};
+use t3_backend::{Command, Update};
 use t3_provider_model::{
     derive_composer_provider_view, get_provider_status_dismissal_key, provider_status_banner,
     ComposerContext, ComposerModelControl, ComposerThread, DismissedProviderStatusBanners,
@@ -14,10 +16,8 @@ use t3_thread_model::{
 };
 
 use crate::assets::Icon;
-use crate::backend::{Command, Update};
 use crate::chat;
 use crate::chrome::{self, DragState};
-use crate::draft::{self, Draft};
 use crate::editor::{Editor, EditorEvent};
 use crate::model::{
     ConnectionState, Disclosure, EnvironmentInfo, SectionKind, SidebarModel, ThreadView,
@@ -75,8 +75,6 @@ fn model_selection(value: &serde_json::Value) -> Option<ModelSelection> {
         value["model"].as_str()?,
     ))
 }
-
-pub const DEFAULT_RUNTIME_MODE: &str = "full-access";
 
 pub fn runtime_mode_label(mode: &str) -> &'static str {
     match mode {
@@ -148,7 +146,7 @@ impl Workspace {
             let _ = commands.send(Command::Request {
                 id: self.next_request,
                 method: draft::LAUNCH_THREAD_METHOD.into(),
-                payload: draft::launch_thread(draft, &text),
+                payload: draft::launch_thread(draft, &text, "web"),
             });
             self.pending_open = Some(draft.thread_id.clone());
             cx.notify();
@@ -427,32 +425,7 @@ impl Workspace {
         else {
             return;
         };
-        let source = threads
-            .iter()
-            .find(|thread| thread.project_id == project_id);
-        let project_default = self
-            .store
-            .projects()
-            .iter()
-            .find(|project| project.id == project_id)
-            .and_then(|project| project.raw.get("defaultModelSelection"))
-            .filter(|selection| !selection.is_null())
-            .cloned();
-        let model_selection = project_default.or_else(|| {
-            source
-                .and_then(|thread| thread.raw.get("modelSelection"))
-                .filter(|selection| !selection.is_null())
-                .cloned()
-        });
-        let runtime_mode = source
-            .map(|thread| thread.runtime_mode.clone())
-            .unwrap_or_else(|| DEFAULT_RUNTIME_MODE.to_owned());
-        self.draft = Some(Draft {
-            thread_id: uuid::Uuid::new_v4().to_string(),
-            project_id,
-            model_selection,
-            runtime_mode,
-        });
+        self.draft = Some(Draft::new(&self.store, &project_id));
         self.pending_open = None;
         self.active = None;
         self.projection = None;

@@ -315,6 +315,7 @@ async fn launch(args: &[String]) -> Result<()> {
                 text: "Say hello from the launch check".into(),
                 model_selection: Some(json!({ "instanceId": "codex", "model": "gpt-5.4" })),
                 runtime_mode: "full-access".into(),
+                ..Default::default()
             }),
         )
         .await
