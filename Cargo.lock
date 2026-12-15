@@ -5813,6 +5813,7 @@ dependencies = [
  "serde_json",
  "t3-auth",
  "t3-client-core",
+ "t3-thread-model",
  "tokio",
  "url",
  "uuid",

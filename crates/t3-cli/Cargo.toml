@@ -15,6 +15,7 @@ anyhow.workspace = true
 serde_json.workspace = true
 t3-auth.workspace = true
 t3-client-core = { path = "../t3-client-core" }
+t3-thread-model = { path = "../t3-thread-model" }
 tokio.workspace = true
 url = "2"
 uuid = { version = "1", features = ["v4"] }

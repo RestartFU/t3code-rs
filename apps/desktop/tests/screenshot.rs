@@ -220,6 +220,11 @@ fn workspace() -> Workspace {
                 detail: Some("cargo test --workspace".into()),
                 toggle: None,
             },
+            TimelineEntry::Work {
+                label: String::new().into(),
+                detail: Some(format!("/bin/bash -lc \"pwd; git status -sb; {}\"", "warmrack ps | grep lifeboat; ".repeat(12)).into()),
+                toggle: None,
+            },
             TimelineEntry::assistant(
                 "The daemon now issues tickets and accepts the socket itself. During a 15 s stall, the reconnect finished in **511 ms**.\n\n**What changed:**\n- The daemon answers `/ws` tickets itself.\n- Reconnects resume from the last acked frame.\n  1. Shell first\n  2. Then the open thread\n\n> Upstream still owns orchestration.\n\n```rust\nlet ticket = front.issue(session)?;\n```\n\nSee [the PR](https://example.com/pull/1) for details.",
             ),
@@ -403,4 +408,20 @@ fn clicking_worked_for_expands_the_turn() {
         }
     }
     assert!(expanded, "no click on the timeline expanded the turn");
+}
+
+#[test]
+fn the_new_thread_button_opens_a_draft() {
+    let (app, mut window) = interactive();
+    window.simulate_click(point(px(233.), px(76.)), MouseButton::Left);
+    app.run_until_parked();
+    let (draft, title) = window.read(|workspace, _| {
+        (
+            workspace.draft.clone(),
+            workspace.thread.as_ref().map(|thread| thread.title.clone()),
+        )
+    });
+    let draft = draft.expect("no draft after clicking new thread");
+    assert!(!draft.project_id.is_empty());
+    assert_eq!(title.as_deref(), Some("New thread"));
 }

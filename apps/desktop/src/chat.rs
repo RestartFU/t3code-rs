@@ -170,7 +170,7 @@ fn lane(child: impl IntoElement) -> Div {
         .justify_center()
         .w_full()
         .px(px(20.))
-        .child(div().w_full().max_w(LANE_WIDTH).child(child))
+        .child(div().w_full().min_w_0().max_w(LANE_WIDTH).child(child))
 }
 
 fn disclosure(
@@ -263,14 +263,16 @@ fn entry(
                                 .text_color(theme.icon_muted),
                         ),
                     )
-                    .child(
+                    .children((!label.is_empty()).then(|| {
                         div()
                             .text_color(theme.secondary_label)
-                            .flex_none()
-                            .child(label.clone()),
-                    )
+                            .min_w_0()
+                            .truncate()
+                            .child(label.clone())
+                    }))
                     .children(detail.clone().map(|detail| {
                         div()
+                            .flex_1()
                             .min_w_0()
                             .truncate()
                             .font_family(MONO_FONT)

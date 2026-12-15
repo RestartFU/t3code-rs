@@ -83,7 +83,7 @@ fn header(theme: &Theme, drag: &DragState, cx: &mut Context<Workspace>) -> State
         )
 }
 
-fn search_row(theme: &Theme) -> Div {
+fn search_row(theme: &Theme, cx: &mut Context<Workspace>) -> Div {
     div()
         .flex()
         .flex_none()
@@ -114,13 +114,16 @@ fn search_row(theme: &Theme) -> Div {
             theme.sidebar_icon,
             theme,
         ))
-        .child(icon_button(
-            "new-thread",
-            Icon::SquarePen,
-            28.,
-            theme.sidebar_icon,
-            theme,
-        ))
+        .child(
+            icon_button(
+                "new-thread",
+                Icon::SquarePen,
+                28.,
+                theme.sidebar_icon,
+                theme,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.new_thread(cx))),
+        )
 }
 
 pub fn provider_icon(instance_id: &str) -> Icon {
@@ -553,7 +556,7 @@ pub fn render(
         .border_r_1()
         .border_color(theme.sidebar_border)
         .child(header(theme, drag, cx))
-        .child(search_row(theme))
+        .child(search_row(theme, cx))
         .child(
             div()
                 .id("sidebar-list")

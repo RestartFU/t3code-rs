@@ -19,7 +19,8 @@ async fn main() -> Result<()> {
         Some("seed") => seed(&args[1..]).await,
         Some("config") => config(&args[1..]).await,
         Some("attach") => attach(&args[1..]).await,
-        _ => bail!("usage: t3code-client attach <t3-home>\n       t3code-client reconnect <base-url> <pairing-credential> <bearer|dpop> <rounds> [stall-pid]\n       t3code-client local <t3-home> [daemon-path]\n       t3code-client seed <base-url> <pairing-credential> <workspace-dir> <shell-json-out>\n       t3code-client config <base-url> <pairing-credential> <config-json-out>"),
+        Some("launch") => launch(&args[1..]).await,
+        _ => bail!("usage: t3code-client attach <t3-home>\n       t3code-client launch <t3-home> <workspace-dir>\n       t3code-client reconnect <base-url> <pairing-credential> <bearer|dpop> <rounds> [stall-pid]\n       t3code-client local <t3-home> [daemon-path]\n       t3code-client seed <base-url> <pairing-credential> <workspace-dir> <shell-json-out>\n       t3code-client config <base-url> <pairing-credential> <config-json-out>"),
     }
 }
 
@@ -268,6 +269,99 @@ async fn attach(args: &[String]) -> Result<()> {
         })
     );
     Ok(())
+}
+
+async fn launch(args: &[String]) -> Result<()> {
+    let [home, workspace] = args else {
+        bail!("launch <t3-home> <workspace-dir>");
+    };
+    let home = std::path::Path::new(home);
+    let server = t3_client_core::attach::running_server(home)
+        .await
+        .context("no running T3 Code server owns this home")?;
+    let issued = t3_client_core::attach::issue_session(home, "t3code-rs client", "bot")?;
+    let environment = Environment::with_session(
+        server.origin.clone(),
+        issued.token.clone(),
+        ClientInfo::desktop(),
+    )
+    .await?;
+    let (_supervisor, session) = connected(Arc::new(environment)).await?;
+    let project_id = id();
+    session
+        .request(
+            "projects.mutate",
+            json!({
+                "type": "project.create",
+                "commandId": id(),
+                "projectId": project_id,
+                "title": "launch",
+                "workspaceRoot": format!("{workspace}/launch"),
+                "createWorkspaceRootIfMissing": true,
+            }),
+        )
+        .await
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let thread_id = id();
+    let started = Instant::now();
+    session
+        .request(
+            t3_thread_model::launch::LAUNCH_THREAD_METHOD,
+            t3_thread_model::launch::launch_thread_input(&t3_thread_model::launch::LaunchThread {
+                command_id: id(),
+                thread_id: thread_id.clone(),
+                project_id,
+                message_id: id(),
+                text: "Say hello from the launch check".into(),
+                model_selection: Some(json!({ "instanceId": "codex", "model": "gpt-5.4" })),
+                runtime_mode: "full-access".into(),
+            }),
+        )
+        .await
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let mut shell = session.subscribe(
+        "orchestration.subscribeShell",
+        json!({ "requestCompletionMarker": true }),
+    )?;
+    loop {
+        match tokio::time::timeout(Duration::from_secs(30), shell.events.recv())
+            .await
+            .context("the launched thread never reached the shell")?
+        {
+            Some(StreamEvent::Items(items)) => {
+                let text = serde_json::to_string(&items)?;
+                if let Some(title) = text.contains(&thread_id).then(|| {
+                    items
+                        .iter()
+                        .flat_map(|item| {
+                            item.pointer("/snapshot/threads")
+                                .and_then(Value::as_array)
+                                .into_iter()
+                                .flatten()
+                                .chain(item.get("thread"))
+                        })
+                        .find(|thread| thread["id"] == json!(thread_id))
+                        .and_then(|thread| thread["title"].as_str())
+                        .map(str::to_owned)
+                }) {
+                    println!(
+                        "{}",
+                        json!({
+                            "threadId": thread_id,
+                            "title": title,
+                            "launchedMs": started.elapsed().as_secs_f64() * 1000.0,
+                        })
+                    );
+                    return Ok(());
+                }
+            }
+            Some(StreamEvent::End(result)) => {
+                result?;
+                bail!("shell stream ended before the launched thread appeared");
+            }
+            None => bail!("shell stream dropped"),
+        }
+    }
 }
 
 async fn reconnect(args: &[String]) -> Result<()> {

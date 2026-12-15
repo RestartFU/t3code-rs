@@ -17,6 +17,7 @@ use crate::assets::Icon;
 use crate::backend::{Command, Update};
 use crate::chat;
 use crate::chrome::{self, DragState};
+use crate::draft::{self, Draft};
 use crate::editor::{Editor, EditorEvent};
 use crate::model::{
     ConnectionState, Disclosure, EnvironmentInfo, SectionKind, SidebarModel, ThreadView,
@@ -45,6 +46,8 @@ pub struct Workspace {
     pub server_config: Option<Arc<serde_json::Value>>,
     pub dismissed_banners: DismissedProviderStatusBanners,
     pub sidebar_open: bool,
+    pub draft: Option<Draft>,
+    pub pending_open: Option<String>,
     drag: DragState,
     next_request: u64,
 }
@@ -106,6 +109,8 @@ impl Workspace {
             server_config: None,
             dismissed_banners: DismissedProviderStatusBanners::default(),
             sidebar_open: true,
+            draft: None,
+            pending_open: None,
             drag: DragState::default(),
             next_request: 0,
         }
@@ -138,6 +143,17 @@ impl Workspace {
     }
 
     pub fn send_message(&mut self, text: String, cx: &mut Context<Self>) {
+        if let (Some(commands), Some(draft)) = (&self.commands, &self.draft) {
+            self.next_request += 1;
+            let _ = commands.send(Command::Request {
+                id: self.next_request,
+                method: draft::LAUNCH_THREAD_METHOD.into(),
+                payload: draft::launch_thread(draft, &text),
+            });
+            self.pending_open = Some(draft.thread_id.clone());
+            cx.notify();
+            return;
+        }
         let (Some(commands), Some(thread_id)) = (&self.commands, self.active_thread_id()) else {
             return;
         };
@@ -183,6 +199,9 @@ impl Workspace {
                     ..Default::default()
                 })
         });
+        if self.thread.is_none() {
+            self.thread = self.draft_view();
+        }
         self.refresh_timeline();
         self.refresh_provider();
     }
@@ -347,6 +366,7 @@ impl Workspace {
                     self.error = Some(format!("{error:?}").into());
                 }
                 self.refresh();
+                self.open_launched_thread(cx);
             }
         }
         cx.notify();
@@ -366,6 +386,8 @@ impl Workspace {
         if self.active.as_ref() == Some(&key) {
             return;
         }
+        self.draft = None;
+        self.pending_open = None;
         self.active = Some(key);
         self.projection = None;
         if let (Some(commands), Some(thread_id)) = (&self.commands, self.active_thread_id()) {
@@ -384,6 +406,111 @@ impl Workspace {
         if let Some(editor) = &self.editor {
             editor.update(cx, |editor, cx| editor.submit_text(cx));
         }
+    }
+
+    pub fn new_thread(&mut self, cx: &mut Context<Self>) {
+        let threads = self.store.threads();
+        let current = self.active_thread_id().and_then(|id| {
+            threads
+                .iter()
+                .find(|thread| thread.id == id.as_ref())
+                .map(|thread| thread.project_id.clone())
+        });
+        let Some(project_id) = current
+            .or_else(|| threads.first().map(|thread| thread.project_id.clone()))
+            .or_else(|| {
+                self.store
+                    .projects()
+                    .first()
+                    .map(|project| project.id.clone())
+            })
+        else {
+            return;
+        };
+        let source = threads
+            .iter()
+            .find(|thread| thread.project_id == project_id);
+        let project_default = self
+            .store
+            .projects()
+            .iter()
+            .find(|project| project.id == project_id)
+            .and_then(|project| project.raw.get("defaultModelSelection"))
+            .filter(|selection| !selection.is_null())
+            .cloned();
+        let model_selection = project_default.or_else(|| {
+            source
+                .and_then(|thread| thread.raw.get("modelSelection"))
+                .filter(|selection| !selection.is_null())
+                .cloned()
+        });
+        let runtime_mode = source
+            .map(|thread| thread.runtime_mode.clone())
+            .unwrap_or_else(|| DEFAULT_RUNTIME_MODE.to_owned());
+        self.draft = Some(Draft {
+            thread_id: uuid::Uuid::new_v4().to_string(),
+            project_id,
+            model_selection,
+            runtime_mode,
+        });
+        self.pending_open = None;
+        self.active = None;
+        self.projection = None;
+        let _ = self
+            .commands
+            .as_ref()
+            .map(|commands| commands.send(Command::CloseThread));
+        self.refresh();
+        cx.notify();
+    }
+
+    fn open_launched_thread(&mut self, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending_open.clone() else {
+            return;
+        };
+        let key = self
+            .sidebar
+            .sections
+            .iter()
+            .flat_map(|section| section.rows.iter())
+            .find(|row| row.thread_id.as_ref() == pending)
+            .map(|row| row.key.clone());
+        if let Some(key) = key {
+            self.pending_open = None;
+            self.draft = None;
+            self.select(key, cx);
+        }
+    }
+
+    fn draft_view(&self) -> Option<ThreadView> {
+        let draft = self.draft.as_ref()?;
+        let project_name = self
+            .store
+            .projects()
+            .iter()
+            .find(|project| project.id == draft.project_id)
+            .map(|project| project.title.clone())
+            .unwrap_or_default();
+        let identity = t3_shell_model::project_identity::derive_project_identity(&project_name);
+        let selection = draft.model_selection.as_ref();
+        Some(ThreadView {
+            project_name: project_name.into(),
+            project_monogram: identity.monogram.into(),
+            project_color: identity.color,
+            title: draft::NEW_THREAD_TITLE.into(),
+            model_label: selection
+                .and_then(|selection| selection["model"].as_str())
+                .unwrap_or_default()
+                .to_owned()
+                .into(),
+            provider: selection
+                .and_then(|selection| selection["instanceId"].as_str())
+                .unwrap_or_default()
+                .to_owned()
+                .into(),
+            runtime_mode: draft.runtime_mode.clone().into(),
+            ..Default::default()
+        })
     }
 
     pub fn toggle_disclosure(&mut self, target: &Disclosure, cx: &mut Context<Self>) {

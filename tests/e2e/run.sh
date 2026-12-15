@@ -68,6 +68,8 @@ echo "attach to a running upstream server that owns its home, the way upstream's
 "$client" attach "$work/direct-home" || status=$?
 echo "attach to a server behind the daemon that owns its home:"
 "$client" attach "$work/daemon-home" || status=$?
+echo "launch a new thread with its first message, as the desktop's new-thread composer does:"
+"$client" launch "$work/direct-home" "$work/launch-workspace" || status=$?
 echo "desktop launch: spawn the daemon with a desktop bootstrap, pair, synchronize the shell:"
 env -u T3CODE_MODE -u VITE_DEV_SERVER_URL -u T3CODE_DEV_AUTH_TOKEN -u NODE_OPTIONS -u T3CODE_HOME \
   PATH="$(dirname "$upstream"):$PATH" \

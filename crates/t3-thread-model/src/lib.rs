@@ -5,6 +5,7 @@ pub mod entries;
 pub mod folds;
 pub mod history;
 pub mod json;
+pub mod launch;
 pub mod presentation;
 pub mod projection;
 pub mod rows;
