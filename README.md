@@ -21,7 +21,8 @@ behind that, the architecture and the order of work.
 | Server runtime (`t3-runtime`) | Finds the pinned upstream server, or installs it from upstream's release exactly as upstream's installer does |
 | Provider model (`t3-provider-model`) | Upstream's provider status banner and composer model picker trigger, checked against a captured 0.1.16 server config |
 | Desktop (GPUI) | Launches the daemon itself, shows the sidebar and the thread timeline, and sends messages. Settings, terminal, diffs and the right panel are next |
-| Mobile (SwiftUI and Compose over the Rust core) | Planned |
+| Android (Compose over `t3-mobile`, the shared Rust core) | Pairs by QR code or address, lists threads across environments, shows the timeline, answers approvals and questions, sends messages and starts threads. Model picker, attachments, terminal, diffs and notifications are next |
+| iOS (SwiftUI over the same core) | Planned |
 
 ## Install
 
@@ -43,6 +44,9 @@ npm: `npm install -g t3code-rs`. Arch Linux: `t3code-rs-bin` or `t3code-rs-night
 The desktop app ships as `.dmg` and `.zip` for macOS (arm64 and x64), `.AppImage` and `.deb` for
 Linux (x64 and arm64), and an `.exe` installer for Windows (x64 and arm64), on the
 [releases page](https://github.com/RestartFU/t3code-rs/releases).
+
+The Android app (8.0 or newer) is the `.apk` on the same page. It pairs with any T3 Code server or
+t3code-rs daemon your phone can reach, on your network or tailnet.
 
 The installers take the same settings as upstream's, with a `T3CODE_RS_` prefix: `T3CODE_RS_CHANNEL`
 (`stable`, `nightly` or `preview`), `T3CODE_RS_VERSION`, `T3CODE_RS_HOME` (default `~/.t3code-rs`),
@@ -126,6 +130,8 @@ node --test tests/preload/preload.test.mjs      # the listen redirect and peer h
 tests/e2e/run.sh                                # daemon vs. upstream, real server from npm
 tests/visual/run.sh                             # upstream web UI vs. GPUI desktop, same seeded state
 tests/install/run.sh <archive-dir> <version>    # install.sh against a built CLI archive
+scripts/build-android.sh 0.1.0 assembleDebug    # Android APK; scripts/android-deps.sh installs the SDK
+tests/android/run.sh <apk> <out-dir>            # the APK in a running emulator against upstream's server
 parity/run.sh                                   # rust-anything record, diff and gate per ported unit
 ```
 

@@ -288,10 +288,71 @@ jobs:
           path: desktop-out/t3code-rs-*
           if-no-files-found: error
 
+  android:
+    name: Android
+    needs: [preflight]
+    if: needs.preflight.outputs.due == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install the Android SDK
+        run: scripts/android-deps.sh
+
+      - name: Stamp the release version
+        run: |
+          sed -i "/^\[workspace.package\]/,/^\[/s/^version = \".*\"/version = \"$VERSION\"/" Cargo.toml
+          grep -n '^version' Cargo.toml
+
+      - name: Restore the signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -z "$KEYSTORE" ]]; then
+            echo "::error::Add the ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD secrets: an APK signed with another key can't update an installed app." >&2
+            exit 1
+          fi
+          base64 -d <<<"$KEYSTORE" > "$RUNNER_TEMP/android.p12"
+
+      - name: Build the APK
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/android.p12
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: scripts/build-android.sh "$VERSION" assembleRelease
+
+      - name: Check the signature
+        run: |
+          mkdir android-out
+          cp apps/android/app/build/outputs/apk/release/app-release.apk "android-out/t3code-rs-$VERSION-android.apk"
+          "${ANDROID_HOME}/build-tools/36.0.0/apksigner" verify --verbose --print-certs android-out/*.apk
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: android-out/*.apk
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
-    needs: [preflight, quality, build]
-    if: ${{ !failure() && !cancelled() && needs.preflight.outputs.due == 'true' && needs.quality.result == 'success' && needs.build.result == 'success' }}
+    needs: [preflight, quality, build, android]
+    if: ${{ !failure() && !cancelled() && needs.preflight.outputs.due == 'true' && needs.quality.result == 'success' && needs.build.result == 'success' && needs.android.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -304,6 +365,12 @@ jobs:
         with:
           pattern: desktop-*
           merge-multiple: true
+          path: release-assets
+
+      - name: Download the APK
+        uses: actions/download-artifact@v4
+        with:
+          name: android
           path: release-assets
 
       - name: Download all CLI archives
@@ -375,6 +442,8 @@ jobs:
             echo "npm: \`npm install -g t3code-rs@$VERSION\`"
             echo
             echo 'Desktop: the `.dmg`/`.zip` (macOS), `.AppImage`/`.deb` (Linux) or `.exe` (Windows) below.'
+            echo
+            echo 'Android (8.0 or newer): open the `.apk` below on your phone and allow the install.'
           } > release-notes.md
 
       - name: Publish release
@@ -394,6 +463,7 @@ jobs:
             release-assets/*.AppImage
             release-assets/*.deb
             release-assets/*.exe
+            release-assets/*.apk
             release-assets/*.tar.gz
             release-assets/SHA256SUMS
             release-assets/install.sh

@@ -79,3 +79,50 @@ jobs:
       - run: cargo build -p t3-daemon
       - run: scripts/build-cli-archive.sh 0.1.0 linux x64 target/debug cli-out
       - run: tests/install/run.sh cli-out 0.1.0
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: scripts/android-deps.sh
+      - name: Create a throwaway signing key
+        run: |
+          password=$(uuidgen)
+          keytool -genkeypair -keystore "$RUNNER_TEMP/android.p12" -storetype PKCS12 -storepass "$password" \
+            -alias t3code-rs -keyalg RSA -keysize 2048 -validity 2 -dname CN=t3code-rs-ci
+          echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/android.p12" >> "$GITHUB_ENV"
+          echo "ANDROID_KEYSTORE_PASSWORD=$password" >> "$GITHUB_ENV"
+      - run: scripts/build-android.sh 0.1.0 recordRoborazziDebug lintRelease assembleRelease
+      - run: cargo build --release -p t3-cli
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Drive the app against an upstream server
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_7
+          disable-animations: true
+          script: tests/android/run.sh apps/android/app/build/outputs/apk/release/app-release.apk target/android-e2e
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: android-screenshots
+          path: |
+            apps/android/app/build/screens/*.png
+            target/android-e2e

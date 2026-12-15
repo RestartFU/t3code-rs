@@ -1,3 +1,4 @@
 [bindings.kotlin]
+android = true
 package_name = "com.restartfu.t3coders.core"
 cdylib_name = "t3_mobile"
